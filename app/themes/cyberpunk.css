@@ -1,0 +1,39 @@
+/* name: Cyberpunk */
+:root {
+  color-scheme: dark;
+  --accent: #22e0f0; --accent-ink: #04141a;
+  --radius: 4px; --blur: 0px;
+  --font: "Cascadia Mono", "JetBrains Mono", Menlo, "DejaVu Sans Mono", ui-monospace, monospace;
+  --font-head: Bahnschrift, "Segoe UI", "Helvetica Neue", "DejaVu Sans", sans-serif; --head-weight: 700; --head-spacing: .02em;
+  --font-mono: var(--font);
+  --pink: #ff3e78; --green: #2bf0a0; --amber: #f5e62e;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .13 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --bg: var(--grain), #101114;
+  --panel: #0b0c11; --pop: #12131a; --viewer: #050608;
+  --hover: #ffffff12; --active: #22e0f026; --active-ink: var(--accent);
+  --line: #2b3a44; --border: 1px solid var(--line);
+  --field: #15161d; --field-border: 1px dashed #22e0f080;
+  --text: #f0f3f5; --muted: #9ba4ad; --label: var(--accent);
+  --ok: var(--green); --warn: var(--amber); --bad: var(--pink);
+  --label-before: "// "; --label-spacing: .12em; --case: uppercase;
+  --shadow: none; --glow: 0 0 12px var(--accent); --panel-radius: 0px; --inset: 0px; --pad: 26px;
+}
+.bar { border-width: 0 0 1px; }
+.side { border-width: 0 1px 0 0; }
+.side [aria-pressed=true] { box-shadow: inset 2px 0 var(--accent); border-radius: 0; }
+.cta { background: none; color: var(--accent); border: 2px solid var(--accent); border-radius: 2px 12px 2px 12px; text-transform: uppercase; letter-spacing: .06em; }
+.cta:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+.month::before { content: "// "; white-space: pre; color: var(--accent); }
+.stat { background: #1a1b23; border-color: #3a3c49; }
+.stat:nth-child(1) { --c: var(--accent); --d: var(--green); }
+.stat:nth-child(2) { --c: var(--pink); --d: var(--accent); }
+.stat:nth-child(3) { --c: var(--green); --d: var(--amber); }
+.stat:nth-child(4) { --c: var(--amber); --d: var(--green); }
+.stat { box-shadow: -5px 0 16px -5px var(--c), 5px 0 16px -5px var(--d); }
+.stat strong { color: var(--c); font-family: var(--font); }
+.status { border: 0; border-top: 1px solid var(--green); background: #0d3b2b; color: #c9ffe6; --status-bad: #ffb3c8; }
+.prompt { all: unset; }
+.prompt::before { content: "$"; color: var(--green); }
+#s-state::after { content: ""; display: inline-block; width: 7px; height: 13px; margin-left: 7px; vertical-align: -2px; background: var(--green); animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+#palette { border: 1px solid var(--accent); box-shadow: 0 0 34px -6px var(--accent); }

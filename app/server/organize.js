@@ -1,0 +1,77 @@
+import { transaction } from './db.js';
+import { wordQuery } from './words.js';
+
+/** 'Summer Trip!' becomes 'summer-trip'. Returns '' if nothing usable is left. */
+export const tagName = text => String(text).normalize('NFC').toLowerCase().trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{M}\p{N}_-]/gu, '').replace(/^-+|-+$/g, '').slice(0, 50);
+
+/** A collection and everything nested in it. */
+const TREE = 'WITH RECURSIVE tree(id) AS (SELECT id FROM album WHERE id=? UNION SELECT a.id FROM album a JOIN tree ON a.parent_id=tree.id)';
+
+/** Tags and virtual folders ("collections"). They live only in the database. Files are never moved. */
+export function organizer(db) {
+  const known = '(SELECT value FROM json_each(?) WHERE value IN (SELECT id FROM media))';
+  return {
+    list: () => ({
+      tags: db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id JOIN media m ON m.id=mt.media_id
+        WHERE m.missing=0 GROUP BY t.id ORDER BY count DESC, t.name`).all(),
+      albums: db.prepare(`WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM album UNION SELECT tree.root, a.id FROM album a JOIN tree ON a.parent_id=tree.id)
+        SELECT a.id, a.parent_id parent, a.name, (SELECT count(DISTINCT am.media_id) FROM tree JOIN album_media am ON am.album_id=tree.id
+          JOIN media m ON m.id=am.media_id WHERE tree.root=a.id AND m.missing=0) count FROM album a ORDER BY a.name COLLATE NOCASE`).all(),
+    }),
+
+    tagsOf: ids => db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id
+      WHERE mt.media_id IN (SELECT value FROM json_each(?)) GROUP BY t.id ORDER BY t.name`).all(JSON.stringify(ids)),
+
+    tag: (ids, add = [], remove = []) => transaction(db, () => {
+      const list = JSON.stringify(ids);
+      for (const name of add.map(tagName).filter(Boolean)) {
+        db.prepare('INSERT OR IGNORE INTO tag(name) VALUES(?)').run(name);
+        db.prepare(`INSERT OR IGNORE INTO media_tag(media_id, tag_id) SELECT v.value, t.id FROM ${known} v, tag t WHERE t.name=?`).run(list, name);
+      }
+      for (const name of remove) {
+        db.prepare('DELETE FROM media_tag WHERE tag_id=(SELECT id FROM tag WHERE name=?) AND media_id IN (SELECT value FROM json_each(?))').run(name, list);
+      }
+      db.exec('DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM media_tag)'); // an unused tag is usually a typo
+    }),
+
+    /** Renames a tag everywhere, or deletes it if there is no new name. Renaming to an existing tag merges the two. */
+    changeTag: (name, to) => transaction(db, () => {
+      const old = db.prepare('SELECT id FROM tag WHERE name=?').get(name);
+      if (!old || to === name) return;
+      if (to) {
+        db.prepare('INSERT OR IGNORE INTO tag(name) VALUES(?)').run(to);
+        db.prepare('INSERT OR IGNORE INTO media_tag(media_id, tag_id) SELECT media_id, (SELECT id FROM tag WHERE name=?) FROM media_tag WHERE tag_id=?').run(to, old.id);
+      }
+      db.prepare('DELETE FROM media_tag WHERE tag_id=?').run(old.id);
+      db.prepare('DELETE FROM tag WHERE id=?').run(old.id);
+    }),
+
+    /** Creates a collection, or renames or moves one if id is given. Returns its id, or null if the move makes no sense. */
+    saveAlbum: ({ id, name, parent }) => transaction(db, () => {
+      if (parent != null && !db.prepare('SELECT 1 FROM album WHERE id=?').get(parent)) return null;
+      if (id == null) return Number(db.prepare('INSERT INTO album(name, parent_id) VALUES(?, ?)').run(name, parent ?? null).lastInsertRowid);
+      if (parent != null && db.prepare(`${TREE} SELECT 1 FROM tree WHERE id=?`).get(id, parent)) return null; // into itself
+      return db.prepare('UPDATE album SET name=?, parent_id=? WHERE id=?').run(name, parent ?? null, id).changes ? id : null;
+    }),
+    deleteAlbum: id => db.prepare('DELETE FROM album WHERE id=?').run(id), // nested ones go with it, photos stay
+    albumItems: (id, ids, remove) => transaction(db, () => remove
+      ? db.prepare(`${TREE} DELETE FROM album_media WHERE album_id IN (SELECT id FROM tree) AND media_id IN (SELECT value FROM json_each(?))`).run(id, JSON.stringify(ids))
+      : db.prepare(`INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT a.id, v.value FROM album a, ${known} v WHERE a.id=?`).run(JSON.stringify(ids), id)),
+
+    /** SQL for a set of filters, all of which must match: { where, values }. */
+    filter({ folder, album, tags, colors, name, shows }) {
+      const where = ['missing=0 AND copy_of IS NULL'], values = [];
+      const add = (sql, ...v) => { where.push(sql); values.push(...v); };
+      if (folder) add('EXISTS (SELECT 1 FROM folder f WHERE f.id=? AND f.volume_id=media.volume_id AND substr(media.path, 1, length(f.prefix)) = f.prefix)', folder);
+      if (album) add(`id IN (${TREE} SELECT media_id FROM album_media WHERE album_id IN (SELECT id FROM tree))`, album);
+      for (const t of tags) add('id IN (SELECT media_id FROM media_tag WHERE tag_id=(SELECT id FROM tag WHERE name=?))', t);
+      for (const c of colors) add('has_color(colors, ?)', c);
+      if (shows) {
+        const query = wordQuery(shows);
+        if (query) add('id IN (SELECT rowid FROM seen_text WHERE seen_text MATCH ?)', query); else add('0');
+      }
+      if (name) add(`path LIKE ? ESCAPE '\\'`, '%' + name.replace(/[\\%_]/g, '\\$&') + '%');
+      return { where: where.join(' AND '), values };
+    },
+  };
+}

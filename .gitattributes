@@ -1,0 +1,3 @@
+# Start files must keep the line endings of their system, also in a copy on a USB stick.
+* text=auto eol=lf
+*.bat text eol=crlf

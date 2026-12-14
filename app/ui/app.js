@@ -1,0 +1,314 @@
+import { api, bytes, clock, dayName, el, icon } from './api.js';
+import { Grid } from './grid.js';
+import { colorName, Organizer } from './organize.js';
+import { Palette } from './palette.js';
+import { Themes } from './theme.js';
+import { Viewer } from './viewer.js';
+
+const $ = s => document.querySelector(s);
+const settings = { rowHeight: 200, squares: false, sidebar: true, stats: true, status: true, info: false, ...await api('settings') };
+let saving;
+const save = () => { clearTimeout(saving); saving = setTimeout(() => api('settings', settings).catch(report), 400); };
+
+const NONE = { kind: 'all', folder: null, album: null, tags: [], colors: [], name: '', shows: '' };
+const filter = { ...NONE }, picked = new Set();
+let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice = '';
+const report = e => { notice = e.message; drawStatus(); };
+
+const viewer = new Viewer($('#viewer'), null, on => { settings.info = on; save(); });
+const grid = viewer.grid = new Grid({ scroller: $('#scroller'), grid: $('#grid'), scrub: $('#scrub'), onClick: clickTile, onMove: drawPosition, picked });
+viewer.showInfo = settings.info;
+grid.rowHeight = settings.rowHeight;
+grid.squares = settings.squares;
+const themes = new Themes(await api('themes'), settings, save, t => { $('#s-theme').textContent = t.name; grid.relayout(); });
+
+const palette = new Palette($('#palette'));
+const organizer = new Organizer({ palette, filter, report,
+  apply: patch => { Object.assign(filter, patch); organizer.draw(); drawFolders(); load().catch(report); },
+  // A changed tag or collection can change what belongs on screen. Wait for the viewer, so its photo stays put.
+  async changed() {
+    if (viewer.dialog.open) { stale = true; await viewer.refresh(); }
+    else if (filter.tags.length || filter.album) await load();
+  },
+});
+viewer.onTag = ids => organizer.tagMenu(ids);
+viewer.onColor = hex => organizer.apply({ ...NONE, colors: [hex] });
+viewer.onTagClick = name => organizer.apply({ ...NONE, tags: [name] });
+viewer.onClose = () => { if (stale) { stale = false; organizer.changed().catch(report); } };
+
+// --- library ---
+
+async function load() {
+  const start = performance.now();
+  const q = new URLSearchParams();
+  for (const key of ['folder', 'album', 'name', 'shows']) if (filter[key]) q.set(key, filter[key]);
+  for (const t of filter.tags) q.append('tag', t);
+  for (const c of filter.colors) q.append('color', c);
+  const turn = load.turn = (load.turn ?? 0) + 1, next = await api('library?' + q);
+  if (turn !== load.turn) return 0; // a newer filter is already on its way
+  lib = next;
+  show();
+  return performance.now() - start;
+}
+
+function show() {
+  const want = { photo: 0, video: 1 }[filter.kind], view = [];
+  for (let i = 0; i < lib.id.length; i++) if (want === undefined || lib.video[i] === want) view.push(i);
+  grid.setItems(lib, view);
+  const here = new Set(view.map(v => lib.id[v]));
+  for (const id of picked) if (!here.has(id)) picked.delete(id); // never change photos the user cannot see
+
+  const videos = lib.video.reduce((a, b) => a + b, 0), count = { all: lib.id.length, photo: lib.id.length - videos, video: videos };
+  for (const b of document.querySelectorAll('[data-filter]')) {
+    b.setAttribute('aria-pressed', b.dataset.filter === filter.kind);
+    b.querySelector('output').textContent = count[b.dataset.filter].toLocaleString();
+  }
+  const online = status.folders.filter(f => f.online).length;
+  $('#stats').replaceChildren(...[
+    ['Photos', count.photo.toLocaleString(), lib.id.length ? `${dayName(lib.taken.at(-1))} to ${dayName(lib.taken[0])}` : 'None yet'],
+    ['Videos', videos.toLocaleString(), videos ? `${clock(lib.duration.reduce((a, b) => a + b, 0))} in total` : 'None yet'],
+    ['Originals', bytes(lib.bytes), 'Stay on their own drives'],
+    ['Folders', `${online} / ${status.folders.length}`, online === status.folders.length ? 'All connected' : 'Some drives are not connected'],
+  ].map(([name, value, note]) => el('div.stat', {}, el('h3', { textContent: name }), el('strong', { textContent: value }), el('small', { textContent: note }))));
+
+  const fresh = !status.folders.length;
+  $('#empty').hidden = view.length > 0;
+  const filtered = filters().length > 0;
+  $('#empty [data-run=clearFilters]').hidden = !filtered;
+  $('#empty h2').textContent = fresh ? 'Add your first folder' : 'Nothing here';
+  $('#empty p').textContent = fresh ? 'Pick a folder on this computer or on an external drive. Your files stay where they are.'
+    : filtered ? 'No photo or video matches all of these filters.' + (filter.shows && status.reader?.left ? ` ${status.reader.left.toLocaleString()} are not read yet.` : '') : filter.kind === 'video' ? 'There are no videos in this view.' : 'There are no photos in this view.';
+  $('#empty [data-run=add]').hidden = !fresh;
+  drawChips();
+  drawPicked();
+  drawPanels();
+}
+
+// --- filters and selection ---
+
+/** Active filters as [label, remove, colour]. */
+function filters() {
+  const folder = status.folders.find(f => f.id === filter.folder), album = organizer.album(filter.album);
+  return [
+    ...(filter.shows ? [[`Showing ${filter.shows}`, () => organizer.apply({ shows: '' })]] : []),
+    ...(filter.name ? [[`"${filter.name}"`, () => organizer.apply({ name: '' })]] : []),
+    ...(folder ? [[folder.name, () => organizer.apply({ folder: null })]] : []),
+    ...(album ? [[organizer.albumPath(album), () => organizer.apply({ album: null })]] : []),
+    ...filter.tags.map(t => ['#' + t, () => organizer.toggle('tags', t)]),
+    ...filter.colors.map(c => [colorName(c), () => organizer.toggle('colors', c), c]),
+  ];
+}
+
+function drawChips() {
+  const list = filters();
+  $('#chips').hidden = !list.length;
+  $('#chips').replaceChildren(...list.map(([label, remove, color]) => {
+    const chip = el('button.chip', { title: 'Remove this filter', onclick: remove }, el('span', { textContent: label }), icon('close'));
+    chip.setAttribute('aria-label', `Remove filter ${label}`);
+    if (color) { const dot = el('i.dot'); dot.style.background = color; chip.prepend(dot); }
+    return chip;
+  }), ...(list.length > 1 ? [el('button.chip', { textContent: 'Clear all', onclick: () => organizer.apply(NONE) })] : []));
+}
+
+function drawPicked() {
+  $('#picked').hidden = !picked.size;
+  $('#picked strong').textContent = `${picked.size.toLocaleString()} selected`;
+  $('#picked [data-run=uncollect]').hidden = !filter.album;
+  document.body.classList.toggle('picking', picked.size > 0);
+  grid.drawPicked();
+}
+function pick(i) {
+  const id = grid.id(i);
+  if (id == null) return;
+  if (!picked.delete(id)) picked.add(id);
+  anchor = i;
+  drawPicked();
+}
+function pickAll() {
+  for (let i = 0; i < grid.view.length; i++) picked.add(grid.id(i));
+  drawPicked();
+}
+function clickTile(i, e) {
+  if (e.shiftKey && picked.size) {
+    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) picked.add(grid.id(k));
+    drawPicked();
+  } else if (picked.size || e.ctrlKey || e.metaKey || e.target.closest('.check')) pick(i);
+  else viewer.show(i);
+}
+/** The selection, or else the photo in focus. */
+const target = () => picked.size ? [...picked] : grid.view.length ? [grid.id()] : [];
+const unpick = () => { picked.clear(); drawPicked(); };
+
+// --- scanning ---
+
+async function poll() {
+  let wait = 5000;
+  try {
+    const was = status;
+    status = await api('status');
+    if (notice && !status.scan?.error) notice = '';
+    if (JSON.stringify(was.folders) !== JSON.stringify(status.folders)) { drawFolders(); if (lib) show(); }
+    if (status.reader?.running) wait = 1000;
+    else if (was.reader?.running && filter.shows) await load();
+    if (status.scan?.running) {
+      wait = 1000;
+      // Show new photos while scanning, but spend little time on it in a large library.
+      if (poll.seen !== status.scan.counts?.found && Date.now() > (poll.next ?? 0)) { poll.seen = status.scan.counts?.found; poll.next = Date.now() + Math.max(3000, 20 * await load()); }
+    } else if (was.scan?.running) await load();
+    drawStatus();
+  } catch (e) { report(e); }
+  clearTimeout(poll.timer);
+  poll.timer = setTimeout(poll, wait);
+}
+
+async function scan(folder) {
+  await api('scan', { folder });
+  notice = '';
+  await poll();
+}
+
+function drawFolders() {
+  $('#folders').replaceChildren(...status.folders.map(f => {
+    const open = el('button', { title: f.path, onclick: () => organizer.apply({ folder: filter.folder === f.id ? null : f.id }) },
+      icon('folder'), el('span', { textContent: f.name }), el('i' + (f.online ? '.on' : ''), { title: f.online ? 'Connected' : 'Not connected' }));
+    open.setAttribute('aria-pressed', filter.folder === f.id);
+    const sync = el('button.icon', { title: 'Scan for changes', disabled: !f.online, onclick: () => scan(f.path).catch(report) }, icon('sync'));
+    sync.setAttribute('aria-label', `Scan ${f.name} for changes`);
+    return el('div.row', {}, open, sync);
+  }));
+}
+
+function drawStatus() {
+  const s = status.scan, c = s?.counts, n = x => (x ?? 0).toLocaleString();
+  let text = 'Ready';
+  if (s?.running) text = c ? `Scanning ${s.folder}: ${n(c.found)} found, ${n(c.indexed)} added` : `Opening ${s.folder}`;
+  else if (s?.error) text = s.error;
+  else if (s?.stopped) text = 'Scan stopped. Scan the folder again to continue.';
+  else if (c) text = [`Scan finished: ${n(c.indexed)} added, ${n(c.unchanged)} unchanged`, c.moved && `${n(c.moved)} moved`, c.missing && `${n(c.missing)} missing`, c.failed && `${n(c.failed)} unreadable`,
+    c.albums && `${n(c.albums)} Google ${c.albums === 1 ? 'album' : 'albums'} added`, c.copies && `${n(c.copies)} ${c.copies === 1 ? 'copy' : 'copies'} hidden`,
+    c.retryLater && `${n(c.retryLater)} skipped for now`, c.unreadable.length && `${n(c.unreadable.length)} folders could not be opened`].filter(Boolean).join(', ');
+  const r = status.reader, read = $('#read');
+  if (!s?.running && r?.running) text = r.total ? `Reading photos: ${n(r.done)} of ${n(r.total)}` : 'Starting Qwen. This can take a minute from a USB stick.';
+  else if (!s?.running && r?.error) text = r.error;
+  else if (!s?.running && r?.finished) text = [`${n(r.done)} read`, r.failed && `${n(r.failed)} unreadable`, r.offline && `${n(r.offline)} skipped, not connected`].filter(Boolean).join(', ');
+  read.hidden = !r || (!r.running && !r.left);
+  read.dataset.run = r?.running ? 'stopRead' : 'read';
+  read.querySelector('span').textContent = r?.running ? 'Stop reading' : `Read ${n(r?.left)} ${r?.left === 1 ? 'photo' : 'photos'}`;
+  const state = $('#s-state');
+  if (state.textContent !== (notice || text)) state.textContent = notice || text;
+  $('#status').dataset.state = notice || s?.error || (r?.error && !r.running) ? 'error' : s?.running || r?.running ? 'busy' : 'ok';
+  $('#s-stop').hidden = !s?.running;
+}
+
+function drawPosition() {
+  const at = grid.topDate();
+  $('#s-date').textContent = at == null ? '' : dayName(at);
+  $('#s-pos').textContent = grid.view.length ? `${(grid.focus + 1).toLocaleString()} / ${grid.view.length.toLocaleString()}` : '';
+}
+
+function drawPanels() {
+  document.body.classList.toggle('no-side', !settings.sidebar);
+  $('#stats').hidden = !settings.stats || !lib?.id.length;
+  $('#status').hidden = !settings.status;
+  $('#rowheight').value = settings.rowHeight;
+  $('#rowheight').nextElementSibling.textContent = settings.rowHeight + ' px';
+  $('#squares').checked = settings.squares;
+  for (const box of document.querySelectorAll('[data-show]')) box.checked = settings[box.dataset.show];
+  grid.rowHeight = settings.rowHeight;
+  grid.squares = settings.squares;
+  grid.relayout();
+}
+const change = patch => { Object.assign(settings, patch); drawPanels(); save(); };
+$('#rowheight').addEventListener('input', e => change({ rowHeight: +e.target.value }));
+$('#reader').value = settings.reader ?? 'auto';
+$('#reader').addEventListener('change', e => change({ reader: e.target.value }));
+$('#squares').addEventListener('change', e => change({ squares: e.target.checked }));
+for (const box of document.querySelectorAll('[data-show]')) box.addEventListener('change', () => change({ [box.dataset.show]: box.checked }));
+
+// --- folder picker ---
+
+const picker = $('#picker');
+let chosen = '';
+async function browse(path) {
+  const error = picker.querySelector('.error');
+  error.textContent = '';
+  try {
+    const here = await api('browse?path=' + encodeURIComponent(path));
+    chosen = here.path;
+    picker.querySelector('.path').textContent = here.path || 'Choose a drive';
+    $('#pick').disabled = !here.path;
+    const up = here.parent != null ? [el('button', { onclick: () => browse(here.parent) }, icon('prev'), el('span', { textContent: 'Back' }))] : [];
+    picker.querySelector('.list').replaceChildren(...up, ...here.folders.map(f => el('button', { onclick: () => browse(f.path) }, icon('folder'), el('span', { textContent: f.name }))),
+      ...(here.folders.length ? [] : [el('p', { textContent: 'No folders inside this one.' })]));
+    picker.querySelector('.list button')?.focus();
+  } catch (e) { error.textContent = e.message; }
+}
+$('#pick').onclick = () => scan(chosen).then(() => picker.close(), e => { picker.querySelector('.error').textContent = e.message; });
+picker.querySelector('[data-close]').onclick = () => picker.close();
+
+// --- buttons and keys ---
+
+const actions = {
+  sidebar: () => change({ sidebar: !settings.sidebar }),
+  palette: () => palette.open(search),
+  newAlbum: () => organizer.newAlbum(),
+  clearFilters: () => organizer.apply(NONE),
+  tag: () => organizer.tagMenu(target()),
+  editTags: () => organizer.manageTags([...picked]),
+  collect: () => organizer.addToAlbum(target()),
+  uncollect: () => organizer.removeFromAlbum(target()),
+  unpick,
+  customize: () => { const d = $('#customize'); d.hidden = !d.hidden; if (!d.hidden) d.querySelector('[aria-checked=true]').focus(); },
+  reset: () => themes.reset(),
+  add: () => { picker.showModal(); browse(''); },
+  stop: () => api('scan/stop', {}).then(poll).catch(report),
+  read: () => { notice = ''; return api('read', {}).then(poll).catch(report); },
+  stopRead: () => api('read/stop', {}).then(poll).catch(report),
+  quit: () => api('quit', {}).then(() => { clearTimeout(poll.timer); document.body.append(el('p.bye', { textContent: 'PoGm is closed. Eject the stick before you unplug it.' })); }).catch(report),
+};
+const setKind = kind => { filter.kind = kind; show(); };
+const size = step => change({ rowHeight: Math.min(360, Math.max(90, settings.rowHeight + step)) });
+
+const search = {
+  get hint() { return status.reader ? 'Search people, things, words, colors or #tags' : 'Search colors, #tags or names'; },
+  items: q => q ? [...organizer.suggest(q, status.reader), { title: `Files and folders named "${q}"`, run: () => organizer.apply({ name: q }) },
+    ...(status.reader?.left && !status.reader.running ? [{ title: `Read ${status.reader.left.toLocaleString()} new photos first`, hint: 'Qwen', run: actions.read }] : [])] : [],
+  get empty() { return status.reader ? 'Try "dog", "orange jacket", words on a sign, "blue" or a #tag.' : 'Try "orange", "#3b78d8", a #tag, or part of a file name.'; },
+};
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-run], [data-filter]');
+  if (b?.dataset.run) actions[b.dataset.run]();
+  if (b?.dataset.filter) setKind(b.dataset.filter);
+});
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!picker.open && !$('#viewer').open) palette.dialog.open ? palette.dialog.close() : palette.open(search); return; }
+  if (palette.dialog.open || picker.open || e.target.matches('input, select')) return;
+  const viewing = $('#viewer').open;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !viewing) { e.preventDefault(); return pickAll(); }
+  if (e.key === '#') { e.preventDefault(); organizer.tagMenu(viewing ? [grid.id(viewer.index)] : target()); return; } // some keyboards need Alt for #
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (viewing) { if (viewer.key(e)) e.preventDefault(); return; }
+  if (e.key === 'Escape' && !$('#customize').hidden) { $('#customize').hidden = true; return; }
+  if (e.key === 'Escape' && picked.size) return unpick();
+  const keys = {
+    ArrowRight: () => grid.setFocus(grid.focus + 1), l: () => grid.setFocus(grid.focus + 1),
+    ArrowLeft: () => grid.setFocus(grid.focus - 1), h: () => grid.setFocus(grid.focus - 1),
+    ArrowDown: () => grid.setFocus(grid.vertical(1)), j: () => grid.setFocus(grid.vertical(1)),
+    ArrowUp: () => grid.setFocus(grid.vertical(-1)), k: () => grid.setFocus(grid.vertical(-1)),
+    Home: () => grid.setFocus(0), g: () => grid.setFocus(0),
+    End: () => grid.setFocus(Infinity), G: () => grid.setFocus(Infinity),
+    x: () => pick(grid.focus), c: actions.collect,
+    '/': actions.palette, t: actions.customize, T: () => themes.cycle(), '[': actions.sidebar,
+    '+': () => size(30), '=': () => size(30), '-': () => size(-30),
+    1: () => setKind('all'), 2: () => setKind('photo'), 3: () => setKind('video'),
+  };
+  // Arrow keys and Enter keep their normal job on buttons and menus outside the grid.
+  const inGrid = document.activeElement === document.body || $('#scroller').contains(document.activeElement);
+  if (keys[e.key] && (inGrid || !/^(Arrow|Home|End)/.test(e.key))) { e.preventDefault(); keys[e.key](); }
+});
+
+await organizer.refresh().catch(report);
+await load().catch(report);
+await poll();

@@ -1,0 +1,21 @@
+/* name: Cream */
+:root {
+  color-scheme: light;
+  --accent: #2642e0; --accent-ink: #ffffff;
+  --radius: 22px; --blur: 16px;
+  --font: "SF Pro Rounded", ui-rounded, "Segoe UI Variable Text", "Segoe UI", Ubuntu, system-ui, sans-serif; --head-weight: 700; --head-spacing: -.02em;
+  --font-mono: var(--font);
+  --bg: linear-gradient(160deg, #fbdcd9, #f7c9cb 45%, #fbe9dc);
+  --panel: #fffaf6e6; --pop: #fffaf6; --viewer: #1b1620;
+  --hover: #2642e014; --active: var(--accent); --active-ink: var(--accent-ink);
+  --line: #f0d9d2; --border: 0px solid transparent;
+  --field: #ffffff; --field-border: 1px solid #f3dcd6;
+  --text: #23223a; --muted: #6a6478; --label: #6a6478;
+  --ok: #16885a; --warn: #b56a00; --bad: #c22746;
+  --label-before: ""; --label-spacing: 0; --case: none;
+  --shadow: 0 10px 30px -12px #b4606840; --glow: none; --panel-radius: var(--radius); --inset: 12px; --pad: 8px;
+}
+.bar h1, .month, .stat strong { color: var(--accent); }
+.bar h1 { font-size: 21px; }
+.month { font-size: 25px; }
+#grid { --gap: 8px; }

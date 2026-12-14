@@ -1,0 +1,21 @@
+/* name: Gothic */
+:root {
+  color-scheme: dark;
+  --accent: #a08fff; --accent-ink: #120e2a;
+  --radius: 22px; --blur: 22px;
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", Cantarell, system-ui, sans-serif;
+  --font-head: "Segoe UI Variable Display", "Segoe UI", "Helvetica Neue", Cantarell, system-ui, sans-serif; --head-weight: 300; --head-spacing: -.01em;
+  --font-mono: "Cascadia Mono", Menlo, "DejaVu Sans Mono", ui-monospace, monospace;
+  --bg: radial-gradient(60% 50% at 82% 0%, #4a2f8f59, transparent), radial-gradient(50% 55% at 10% 100%, #3a2a8040, transparent), linear-gradient(165deg, #1a1830, #121122 55%, #17132b);
+  --panel: #a99cff17; --pop: #1f1d3a; --viewer: #0b0a16;
+  --hover: #a08fff1c; --active: #a08fff30; --active-ink: #ece8ff;
+  --line: #3a3563; --border: 1px solid #b9aeff2b;
+  --field: #14132699; --field-border: 1px solid #a08fff33;
+  --text: #eceaf7; --muted: #a6a1c7; --label: #a6a1c7;
+  --ok: #7fe0b5; --warn: #f2c879; --bad: #ff8fa6;
+  --label-before: ""; --label-spacing: 0; --case: none;
+  --shadow: 0 8px 30px #0003; --glow: none; --panel-radius: var(--radius); --inset: 12px; --pad: 8px;
+}
+.stat strong { font-size: 36px; line-height: 1.2; }
+.stat { border-bottom: 2px solid var(--accent); backdrop-filter: blur(var(--blur)); }
+.month { font-size: 25px; }

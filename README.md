@@ -1,0 +1,136 @@
+# PoGm
+
+An offline media library that runs from a USB stick. It scans, shows, tags and searches photos and videos.
+Qwen, an AI that runs on the computer itself, reads what is in them.
+
+## Use
+
+Needs Node 24.15 or newer. Videos, HEIC and BMP also need `ffmpeg` and `ffprobe`, either on the PATH or in
+`runtime/<platform>-<arch>/`, for example `runtime/win32-x64/`.
+
+    npm install
+    npm start
+
+The download does not include Qwen, because it is too large for GitHub. PoGm works without it, only searching for what is inside photos does not.
+See "Reading photos with Qwen" to add it.
+
+Or double-click `Start-Windows.bat` or `Start-Mac.command`, or run `sh start-linux.sh`. Each uses the Node in
+`runtime/<platform>-<arch>/` if there is one, else the installed Node. The gallery opens in your browser.
+Click the power button at the top right, or close the black window, before you eject the stick.
+
+Scan a folder again to pick up changes. You can stop a scan at any time: the next one continues.
+`npm run scan -- "D:\Photos"` scans without the gallery. `npm test` runs the tests.
+
+## Put it on a USB stick (Windows)
+
+    node app/tools/usb.js        lists your drives
+    node app/tools/usb.js E      copies PoGm to E:\PoGm
+
+This includes Qwen, and the Node and ffmpeg of this computer, so the stick also works on Windows PCs without them. It only writes to the
+`PoGm` folder, and refuses FAT32 drives and the Windows drive. Run it again to update the stick: your library in
+`PoGm\data` stays. To remove PoGm, delete the `PoGm` folder. macOS and Linux still need Node installed, and `npm install` run there.
+
+## Reading photos with Qwen
+
+Press "Read photos" in the sidebar. Qwen looks at every new photo, and at three moments of every video, and saves a short description,
+the people, the things and the readable words. Search then looks through that text, so searching needs no AI and is quick on any computer.
+Similar words count too: "human" finds a runner, "vehicle" finds a sedan. The list is in `app/server/words.js`.
+
+To add Qwen on Windows (2.8 GB), download these and give them these names:
+
+| Download | Save as |
+|---|---|
+| `Qwen3.5-2B-Q4_K_M.gguf` from [unsloth/Qwen3.5-2B-GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/main) | `models/qwen3.5-2b/model.gguf` |
+| `mmproj-F16.gguf` from the same page | `models/qwen3.5-2b/mmproj.gguf` |
+| `Qwen3.5-0.8B-Q4_K_M.gguf` from [unsloth/Qwen3.5-0.8B-GGUF](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/main) | `models/qwen3.5-0.8b/model.gguf` |
+| `mmproj-F16.gguf` from the same page | `models/qwen3.5-0.8b/mmproj.gguf` |
+| `llama-b13263-bin-win-vulkan-x64.zip` from [llama.cpp b13263](https://github.com/ggml-org/llama.cpp/releases/tag/b13263) | unpack into `runtime/win32-x64/llama/` |
+
+One of the two models is enough.
+
+- Automatic uses the 2B model if there is a graphics card and 8 GB of memory, else the 0.8B model. It also changes to 0.8B if a photo takes over 15 s.
+- "Best" also reads photos again that the 0.8B model read before.
+- Measured on a Core i5-9600: 2B on a GTX 1660 about 4 s a photo, 0.8B without graphics card 10 s and 1.5 GB of memory, 2B without 24 s and 3 GB.
+- You can stop at any time. Every answer is saved at once. Nothing is sent to the internet.
+- Qwen makes mistakes. Use tags for what must be right.
+
+## Google Photos backup
+
+Get your backup from [Google Takeout](https://takeout.google.com), unpack every ZIP file, and add the folder that holds all of them. PoGm then
+
+- uses the dates from Google's JSON files, for photos without a date of their own and for dates you corrected in Google Photos,
+- makes a collection of each album, once. You can rename or delete it, and a later scan respects that,
+- shows a photo once if it is in a year folder and in albums. The other copies stay on the drive and are only hidden in PoGm.
+
+It does not matter if Windows unpacked each ZIP into a folder of its own, or if you add a ZIP later: scan again.
+PoGm does not use Google's locations, descriptions, faces and favorites. Photos in the Archive and Trash folders of the backup also show up.
+
+## Tags, collections, colors and search
+
+- Tags and collections live only in `data/library.db`. Photos are never changed, moved or copied.
+- A collection can hold other collections. It shows only the photos added to it, not those of the collections inside it.
+- Filters combine: every tag, color, folder, collection and name must match.
+- Search takes words for what is in a picture, `#tag`, color names such as `salmon`, hex codes such as `#3b78d8`, and file and folder names.
+- The gear next to Tags renames or deletes a tag everywhere. Renaming to an existing tag merges the two.
+- Colors are read per picture, also in shadow: an orange coat in a dark room still counts as orange.
+- If you move or rename a file inside a scanned folder, its tags and collections follow at the next scan.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Ctrl+K or / | Search |
+| # | Edit tags of the selection, or of the photo in focus |
+| C | Add to a collection |
+| X, Ctrl+click, Shift+click, Ctrl+A | Select one, one, a range, all |
+| Arrows or H J K L | Move |
+| Enter, Esc | Open, close. Esc also clears the selection |
+| I | Details in the viewer |
+| Space | Play or pause a video |
+| < > | Slower or faster video, from 0.25 to 3 times |
+| 1 2 3 | All, photos, videos |
+| + - | Tile size |
+| T, Shift+T | Customize theme, next theme |
+| [ | Sidebar |
+| Home, End | Newest, oldest |
+
+## Make a theme
+
+Copy a file in `app/themes/`, change the name on its first line and its tokens, then reload the page. The app finds it by itself.
+
+## Files
+
+| File | Job |
+|---|---|
+| `app/server/db.js` | Database tables and transactions |
+| `app/server/volume.js` | Recognises a drive when its letter or the computer changes |
+| `app/server/media.js` | Reads one file: size, date, EXIF, thumbnail |
+| `app/server/google.js` | Dates, albums and double photos of a Google Photos backup |
+| `app/server/server.js` | Local web server: pages, thumbnails, originals, scans |
+| `app/server/color.js` | Finds the main colors of a picture and compares colors |
+| `app/server/organize.js` | Tags, collections and filters |
+| `app/server/qwen.js` | Starts Qwen and asks it about a picture |
+| `app/server/read-worker.js` | Goes through the unread pictures, in its own process |
+| `app/server/words.js` | Saves and searches what Qwen saw |
+| `app/tools/usb.js` | Copies PoGm to a USB stick |
+| `app/ui/` | The gallery page. `grid.js` timeline, `viewer.js`, `palette.js` search, `organize.js` tags and collections, `theme.js` |
+| `app/themes/` | One CSS file per theme |
+| `app/server/scan.js` | Walks a folder, finds changes, writes in batches. Also the command line |
+| `data/library.db` | The library. Back this up |
+| `data/settings.json` | Theme and view choices |
+| `data/thumbs.db` | Thumbnails. Safe to delete, the next scan rebuilds them |
+
+## Rules the code keeps
+
+- Original files are only read.
+- A file that disappears is marked `missing`. Its row stays, so its tags and collections survive.
+- A folder that cannot be opened, or a drive that is unplugged, never marks files as missing.
+- Only the browser opened by the start file can reach the gallery, and the page cannot load anything from the internet.
+- Photos are not kept in the browser cache.
+- `taken` is the clock time of the camera, stored as if it were UTC. Format it as UTC when showing it.
+
+## Not supported yet
+
+- Camera RAW files are ignored.
+- You cannot skip ahead in videos that need converting, such as AVI and WMV.
+- A scanned folder cannot be removed from the library yet.

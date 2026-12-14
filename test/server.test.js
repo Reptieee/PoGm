@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import sharp from 'sharp';
+import { openDb } from '../app/server/db.js';
+import { startServer, themes } from '../app/server/server.js';
+
+const tmp = mkdtempSync(join(tmpdir(), 'gallery-server-')), pics = join(tmp, 'pics'), dataDir = join(tmp, 'data');
+const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+let app, origin, cookie;
+
+// node:http instead of fetch, because fetch does not let a test forge the Host header.
+const raw = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((ok, fail) => {
+  const { port } = new URL(origin);
+  const req = http.request({ host: '127.0.0.1', port, path, method, headers: { host: `127.0.0.1:${port}`, ...headers } }, res => {
+    const chunks = [];
+    res.on('data', c => chunks.push(c)).on('end', () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+  });
+  req.on('error', fail).end(body);
+});
+const get = (path, headers) => raw(path, { headers: { cookie, ...headers } });
+const json = async path => JSON.parse((await get(path)).body);
+const post = (path, body, headers) => raw(path, { method: 'POST', body: JSON.stringify(body), headers: { cookie, origin, ...headers } });
+async function scan(folder) {
+  const r = await post('/api/scan', { folder });
+  assert.equal(r.status, 200, r.body.toString());
+  for (;;) {
+    const s = (await json('/api/status')).scan;
+    if (!s.running) return s;
+    await new Promise(r => setTimeout(r, 50));
+  }
+}
+
+before(async () => {
+  mkdirSync(join(pics, 'sub'), { recursive: true });
+  const img = sharp({ create: { width: 300, height: 200, channels: 3, background: 'teal' } });
+  writeFileSync(join(pics, 'a &amp; %20 #1.jpg'), await img.clone().jpeg().toBuffer());
+  writeFileSync(join(pics, 'sub/scan.tiff'), await img.clone().tiff().toBuffer());
+  if (hasFfmpeg) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=d=2:s=320x240', join(pics, 'old.avi')]);
+  app = await startServer({ dataDir });
+  origin = new URL(app.url).origin;
+  const r = await raw(new URL(app.url).search.replace(/^/, '/'));
+  assert.equal(r.status, 302);
+  cookie = r.headers['set-cookie'][0].split(';')[0];
+  assert.match(r.headers['set-cookie'][0], /HttpOnly; SameSite=Strict/);
+});
+after(async () => { await app.close(); rmSync(tmp, { recursive: true, force: true }); });
+
+test('only the browser opened by the start file gets in', async () => {
+  for (const path of ['/', '/api/library', '/api/browse?path=/', '/thumb?id=1', '/original?id=1', '/ui/app.js', '/?t=wrong']) {
+    assert.equal((await raw(path)).status, 403, path);
+  }
+  assert.equal((await get('/', { host: 'evil.example' })).status, 403, 'DNS rebinding');
+  assert.equal((await post('/api/scan', { folder: pics }, { origin: 'http://127.0.0.1:9' })).status, 403, 'page on another port');
+  assert.equal((await raw('/api/quit', { method: 'POST', headers: { cookie } })).status, 403, 'no origin');
+  assert.match((await get('/')).headers['content-security-policy'], /default-src 'self'/);
+});
+
+test('serves its own files and nothing else', async () => {
+  assert.match((await get('/')).body.toString(), /themes\/gothic\.css/);
+  assert.equal((await get('/ui/app.js')).status, 200);
+  for (const path of ['/ui/../server/db.js', '/ui/%2e%2e/server/db.js', '/ui/..%5cserver%5cdb.js', '/themes/../../package.json', '/data/library.db']) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+});
+
+test('scans from the page, then lists, shows and describes files', async () => {
+  const done = await scan(pics);
+  assert.equal(done.error, null);
+  assert.equal(done.counts.indexed, hasFfmpeg ? 3 : 2);
+  const lib = await json('/api/library');
+  assert.equal(lib.id.length, hasFfmpeg ? 3 : 2);
+  for (const id of lib.id) {
+    const t = await get('/thumb?id=' + id);
+    assert.deepEqual([t.status, t.headers['content-type'], t.headers['cache-control']], [200, 'image/webp', 'no-store']);
+  }
+  const all = await Promise.all(lib.id.map(id => json('/api/media?id=' + id)));
+  const jpg = all.find(m => m.name === 'a &amp; %20 #1.jpg'), tiff = all.find(m => m.name === 'scan.tiff');
+  assert.ok(jpg.online && jpg.folder.endsWith('pics'));
+  const file = readFileSync(join(pics, 'a &amp; %20 #1.jpg'));
+  assert.deepEqual((await get('/original?id=' + jpg.id)).body, file);
+  assert.equal((await get('/original?id=' + tiff.id)).headers['content-type'], 'image/webp');
+
+  const part = await get('/original?id=' + jpg.id, { range: 'bytes=10-19' });
+  assert.deepEqual([part.status, part.headers['content-range'], part.body.equals(file.subarray(10, 20))], [206, `bytes 10-19/${file.length}`, true]);
+  assert.ok((await get('/original?id=' + jpg.id, { range: 'bytes=-5' })).body.equals(file.subarray(-5)));
+  assert.equal((await get('/original?id=' + jpg.id, { range: 'bytes=999999-' })).status, 416);
+  for (const id of ['999', 'x', '']) assert.equal((await get('/original?id=' + id)).status, 404);
+});
+
+test('converts a video the browser cannot play', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const lib = await json('/api/library'), id = lib.id[lib.video.indexOf(1)];
+  const r = await get('/converted?id=' + id);
+  assert.equal(r.headers['content-type'], 'video/mp4');
+  assert.equal(r.body.subarray(4, 8).toString(), 'ftyp');
+  assert.ok(r.body.length > 5000);
+});
+
+test('tags, collections and filters through the page, with bad input refused', async () => {
+  const lib = await json('/api/library'), [a, b] = lib.id;
+  assert.equal((await post('/api/tags', { ids: [a, b], add: ['#Sea Side'] })).status, 200);
+  assert.deepEqual(await json('/api/library?tag=sea-side').then(l => l.id), [a, b]);
+  assert.deepEqual((await json('/api/media?id=' + a)).tags, ['sea-side']);
+  assert.ok((await json('/api/media?id=' + a)).colors.every(c => /^#[0-9a-f]{6}$/.test(c.hex)));
+  const { id } = JSON.parse((await post('/api/album', { name: ' Trip ' })).body);
+  await post('/api/album/items', { id, ids: [a] });
+  assert.deepEqual((await json(`/api/library?album=${id}&tag=sea-side`)).id, [a]);
+  assert.equal((await json('/api/organize')).albums[0].name, 'Trip');
+  assert.ok((await json('/api/library?color=%232f9c95')).id.length >= 2, 'teal pictures');
+  assert.equal((await json('/api/library?color=%23d93a3a&tag=sea-side&name=.jpg')).id.length, 0);
+  assert.deepEqual(JSON.parse((await post('/api/tag', { name: 'sea-side', to: 'The Coast' })).body), { name: 'the-coast' });
+  assert.deepEqual((await json('/api/library?tag=the-coast')).id, [a, b]);
+  await post('/api/tag', { name: 'the-coast', to: 'sea-side' });
+  for (const [path, body] of [['/api/tag', { name: 'sea-side', to: '!' }], ['/api/tag', {}], ['/api/tags', {}], ['/api/tags', { ids: ['x'] }], ['/api/tags', { ids: [a], add: 'x' }], ['/api/album', { name: ' ' }], ['/api/album', { name: 'x', parent: 999 }], ['/api/album', { id, name: 'x', parent: id }]]) {
+    assert.equal((await post(path, body)).status, 400, path + JSON.stringify(body));
+  }
+  assert.equal((await get('/api/library?color=red')).status, 400);
+  await post('/api/tags', { ids: [a, b], remove: ['sea-side'] });
+  await post('/api/album/delete', { id });
+  assert.deepEqual(await json('/api/organize'), { tags: [], albums: [] });
+});
+
+test('a stopped scan can be continued', async () => {
+  const many = join(tmp, 'many');
+  mkdirSync(many);
+  const img = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: 'red' } }).jpeg().toBuffer();
+  for (let i = 0; i < 150; i++) writeFileSync(join(many, i + '.jpg'), img);
+  await post('/api/scan', { folder: many });
+  assert.equal((await post('/api/scan', { folder: many })).status, 409, 'one scan at a time');
+  await post('/api/scan/stop', {});
+  let s;
+  do s = (await json('/api/status')).scan; while (s.running);
+  assert.deepEqual([s.stopped, s.error], [true, null]);
+  const done = await scan(many);
+  assert.equal(done.counts.found, 150);
+  assert.equal((await json('/api/library?folder=' + (await json('/api/status')).folders.at(-1).id)).id.length, 150);
+});
+
+test('folders: a covering folder replaces its subfolders, and filters work', async () => {
+  const before = (await json('/api/status')).folders, whole = before.find(f => f.name === 'pics');
+  await scan(join(pics, 'sub'));
+  assert.deepEqual((await json('/api/status')).folders, before);
+  assert.equal((await json('/api/library?folder=' + whole.id)).id.length, hasFfmpeg ? 3 : 2);
+  assert.equal((await json('/api/library?folder=99')).id.length, 0);
+});
+
+test('a vanished file or drive gives a clear answer, and the preview stays', async () => {
+  const { id } = (await json('/api/status')).folders.find(f => f.name === 'pics');
+  const lib = await json('/api/library?folder=' + id);
+  renameSync(pics, pics + '-away');
+  const r = await get('/original?id=' + lib.id[0]);
+  assert.equal(r.status, 410);
+  assert.equal((await get('/thumb?id=' + lib.id[0])).status, 200);
+  assert.equal((await post('/api/scan', { folder: pics })).status, 400);
+  renameSync(pics + '-away', pics);
+  assert.equal((await get('/original?id=' + lib.id[0])).status, 200);
+});
+
+test('settings survive, bad input is refused', async () => {
+  assert.equal((await post('/api/settings', { theme: 'rainy', custom: {} })).status, 200);
+  assert.equal((await json('/api/settings')).theme, 'rainy');
+  assert.match((await get('/')).body.toString(), /themes\/rainy\.css/);
+  for (const bad of ['nope', [], 5]) assert.equal((await post('/api/settings', bad)).status, 400);
+  assert.equal((await post('/api/settings', { x: 'y'.repeat(70000) })).status, 413);
+  await post('/api/settings', { theme: '../../x' });
+  assert.match((await get('/')).body.toString(), /themes\/gothic\.css/);
+  writeFileSync(join(dataDir, 'settings.json'), '{half');
+  assert.deepEqual(await json('/api/settings'), {});
+});
+
+test('a library from phase 1 opens', () => {
+  const dir = join(tmp, 'old'), db = openDb(dir);
+  db.exec('ALTER TABLE volume DROP COLUMN mount; DROP TABLE folder;');
+  db.close();
+  const again = openDb(dir);
+  again.prepare('SELECT mount FROM volume').all();
+  again.prepare('SELECT * FROM folder').all();
+  again.close();
+});
+
+test('every theme sets the same tokens and keeps text readable', () => {
+  const list = themes().map(t => ({ ...t, css: readFileSync(new URL(`../app/themes/${t.id}.css`, import.meta.url), 'utf8') }));
+  assert.deepEqual(list.map(t => t.name), ['Cream', 'Cyberpunk', 'Gothic', 'Nature', 'Rainy']);
+  const root = css => Object.fromEntries([...css.match(/:root \{([\s\S]*?)\n\}/)[1].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2]]));
+  const used = new Set([...readFileSync(new URL('../app/ui/gallery.css', import.meta.url), 'utf8').matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]));
+  for (const inner of ['--gap', '--ratio', '--radius-s', '--radius-tile', '--c']) used.delete(inner); // set by the page itself
+  const lum = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  for (const { id, css } of list) {
+    const t = root(css);
+    for (const name of used) assert.ok(t[name], `${id} lacks ${name}`);
+    assert.match(t['--accent'], /^#[0-9a-f]{6}$/, 'the colour picker needs this form');
+    for (const [front, back] of [['--text', '--pop'], ['--muted', '--pop'], ['--accent-ink', '--accent'], ['--bad', '--pop']]) {
+      assert.ok(contrast(t[front], t[back].slice(0, 7)) >= 4.5 || t[front].startsWith('var'), `${id}: ${front} on ${back}`);
+    }
+  }
+});
