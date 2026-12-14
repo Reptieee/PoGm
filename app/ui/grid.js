@@ -12,11 +12,17 @@ export class Grid {
   rowHeight = 200; squares = false;
   #tiles = new Map(); #frame = 0;
 
-  constructor({ scroller, grid, scrub, onClick, onMove, picked }) {
+  constructor({ scroller, grid, scrub, onClick, onRow, onMove, picked }) {
     Object.assign(this, { scroller, grid, scrub, onMove, picked });
     scroller.addEventListener('scroll', () => this.#schedule(), { passive: true });
     new ResizeObserver(() => this.relayout()).observe(scroller);
+    grid.addEventListener('pointerover', e => {
+      const at = e.target.closest('.tile, .pickrow')?.dataset.i, row = at && 'r' + this.#rowOf(+at).first;
+      for (const [key, node] of this.#tiles) if (node.matches('.pickrow')) node.classList.toggle('near', key === row);
+    });
     grid.addEventListener('click', e => {
+      const whole = e.target.closest('.pickrow');
+      if (whole) return onRow(+whole.dataset.i);
       const tile = e.target.closest('.tile');
       if (tile) { this.setFocus(+tile.dataset.i); onClick(this.focus, e); }
     });
@@ -109,6 +115,8 @@ export class Grid {
         this.#place(i, () => this.#tile(i), x, row.y, w, row.h);
         x += w + gap;
       }
+      keep.add('r' + row.first);
+      this.#place('r' + row.first, () => this.#rowButton(row.first), 8, row.y + row.h - 32, null, 24);
     }
     for (const [key, node] of this.#tiles) if (!keep.has(key)) { node.remove(); this.#tiles.delete(key); }
     this.#showScrub();
@@ -137,11 +145,22 @@ export class Grid {
     return button;
   }
 
+  #rowButton(i) {
+    const button = el('button.pickrow', { title: 'Select this row  R', tabIndex: -1 }, icon('check'), 'Row');
+    button.setAttribute('aria-label', 'Select this row');
+    button.dataset.i = i;
+    this.#mark(button, i);
+    return button;
+  }
+
+  /** Positions of everything in the same row. */
+  rowItems(i = this.focus) { const { first, count } = this.#rowOf(i); return Array.from({ length: count }, (_, k) => first + k); }
+
   id(i = this.focus) { return this.lib?.id[this.view[i]]; }
 
   /** picked: the shared Set of selected ids. Call after changing it. */
-  drawPicked() { for (const [key, node] of this.#tiles) if (typeof key === 'number') this.#mark(node, key); }
-  #mark(node, i) { node.setAttribute('aria-pressed', this.picked.has(this.id(i))); }
+  drawPicked() { for (const node of this.#tiles.values()) if (node.dataset.i) this.#mark(node, +node.dataset.i); }
+  #mark(node, i) { node.setAttribute('aria-pressed', node.matches('.pickrow') ? this.rowItems(i).every(k => this.picked.has(this.id(k))) : this.picked.has(this.id(i))); }
 
   // --- keyboard focus ---
 

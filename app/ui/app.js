@@ -16,7 +16,7 @@ let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice
 const report = e => { notice = e.message; drawStatus(); };
 
 const viewer = new Viewer($('#viewer'), null, on => { settings.info = on; save(); });
-const grid = viewer.grid = new Grid({ scroller: $('#scroller'), grid: $('#grid'), scrub: $('#scrub'), onClick: clickTile, onMove: drawPosition, picked });
+const grid = viewer.grid = new Grid({ scroller: $('#scroller'), grid: $('#grid'), scrub: $('#scrub'), onClick: clickTile, onRow: pickRow, onMove: drawPosition, picked });
 viewer.showInfo = settings.info;
 grid.rowHeight = settings.rowHeight;
 grid.squares = settings.squares;
@@ -121,6 +121,14 @@ function pick(i) {
   const id = grid.id(i);
   if (id == null) return;
   if (!picked.delete(id)) picked.add(id);
+  anchor = i;
+  drawPicked();
+}
+/** Selects the whole row, or unselects it if all of it was selected. */
+function pickRow(i) {
+  if (!grid.view.length) return;
+  const ids = grid.rowItems(i).map(k => grid.id(k)), all = ids.every(id => picked.has(id));
+  for (const id of ids) if (all) picked.delete(id); else picked.add(id);
   anchor = i;
   drawPicked();
 }
@@ -258,13 +266,13 @@ picker.querySelector('[data-close]').onclick = () => picker.close();
 // --- starting over ---
 
 const askBox = $('#fresh');
-/** buttons: [label, run]. The first one is the safe choice and gets the focus. */
+/** buttons: [label, run, danger]. The first one is the safe choice and gets the focus. */
 function ask(title, text, ...buttons) {
   $('#fresh-title').textContent = title;
   askBox.querySelector('p').textContent = text;
   const error = askBox.querySelector('.error');
   error.textContent = '';
-  askBox.querySelector('footer').replaceChildren(...buttons.map(([label, run], i) => el(i ? 'button' : 'button.cta', { textContent: label,
+  askBox.querySelector('footer').replaceChildren(...buttons.map(([label, run, danger], i) => el(danger ? 'button.danger' : i ? 'button' : 'button.cta', { textContent: label,
     onclick: async () => { try { await run(); } catch (e) { error.textContent = e.message; } } })));
   if (!askBox.open) askBox.showModal();
   askBox.querySelector('footer button').focus();
@@ -275,7 +283,33 @@ function erase() {
 
 Your photo and video files are not deleted.`,
     ['Cancel', () => askBox.close()],
-    ['Delete and start empty', async () => { clearTimeout(saving); await api('reset', {}); location.reload(); }]);
+    ['Delete and start empty', async () => { clearTimeout(saving); await api('reset', {}); location.reload(); }, true]);
+}
+/** Deletes files from the drive, after asking. ids: photos and videos on screen. */
+async function remove(ids) {
+  if (!ids.length) return;
+  const plan = await api('delete', { ids, dry: true }), many = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+  const skipped = [plan.away && `${many(plan.away, 'file is', 'files are')} on a drive that is not connected`, plan.changed && `${many(plan.changed, 'file has', 'files have')} changed since the last scan`,
+    plan.failed && `${many(plan.failed, 'file', 'files')} cannot be opened`].filter(Boolean).join(', and ');
+  const left = skipped && `\n\nNot deleted: ${skipped}.`;
+  if (!plan.files && skipped) return report(new Error(`Nothing was deleted: ${skipped}.`));
+  const viewing = viewer.dialog.open, at = viewer.index;
+  const what = plan.files === 1 ? `"${plan.name}" (${bytes(plan.bytes)})` : `${many(plan.files, 'file', 'files')} (${bytes(plan.bytes)})`;
+  ask(ids.length === 1 ? 'Delete this file for good?' : `Delete ${ids.length.toLocaleString()} photos and videos for good?`,
+    (plan.files ? `${what} will be deleted from your drive, not moved to the Recycle Bin. You cannot undo this.` : 'This is already gone from the drive. PoGm will forget it.')
+      + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')} in other folders of your Google backup.` : '') + left,
+    ['Cancel', () => askBox.close()],
+    ['Delete for good', async () => {
+      if (viewing) viewer.stage.replaceChildren(); // a playing video would keep its file open
+      for (const b of askBox.querySelectorAll('button')) b.disabled = true;
+      const done = await api('delete', { ids, dry: false }).finally(() => { for (const b of askBox.querySelectorAll('button')) b.disabled = false; });
+      askBox.close();
+      for (const id of ids) picked.delete(id);
+      await Promise.all([organizer.refresh(), load()]);
+      if (viewing) grid.view.length ? viewer.show(Math.min(at, grid.view.length - 1)) : viewer.dialog.close();
+      await poll();
+      if (done.failed) report(new Error(`${many(done.failed, 'file', 'files')} could not be deleted. They may be open in another program, or the drive is write-protected.`));
+    }, true]);
 }
 const askCopied = () => ask('This is a copy of PoGm', `It came with the library of another drive: its photo list, tags, collections and settings.
 
@@ -293,6 +327,7 @@ const actions = {
   tag: () => organizer.tagMenu(target()),
   editTags: () => organizer.manageTags([...picked]),
   collect: () => organizer.addToAlbum(target()),
+  remove: () => remove(viewer.dialog.open ? [grid.id(viewer.index)] : target()).catch(report),
   uncollect: () => organizer.removeFromAlbum(target()),
   unpick,
   customize: () => { const d = $('#customize'); d.hidden = !d.hidden; if (!d.hidden) d.querySelector('[aria-checked=true]').focus(); },
@@ -327,6 +362,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !viewing) { e.preventDefault(); return pickAll(); }
   if (e.key === '#') { e.preventDefault(); organizer.tagMenu(viewing ? [grid.id(viewer.index)] : target()); return; } // some keyboards need Alt for #
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Delete') { e.preventDefault(); return actions.remove(); }
   if (viewing) { if (viewer.key(e)) e.preventDefault(); return; }
   if (e.key === 'Escape' && !$('#customize').hidden) { $('#customize').hidden = true; return; }
   if (e.key === 'Escape' && picked.size) return unpick();
@@ -337,7 +373,7 @@ document.addEventListener('keydown', e => {
     ArrowUp: () => grid.setFocus(grid.vertical(-1)), k: () => grid.setFocus(grid.vertical(-1)),
     Home: () => grid.setFocus(0), g: () => grid.setFocus(0),
     End: () => grid.setFocus(Infinity), G: () => grid.setFocus(Infinity),
-    x: () => pick(grid.focus), c: actions.collect,
+    x: () => pick(grid.focus), r: () => pickRow(grid.focus), c: actions.collect,
     '/': actions.palette, t: actions.customize, T: () => themes.cycle(), '[': actions.sidebar,
     '+': () => size(30), '=': () => size(30), '-': () => size(-30),
     1: () => setKind('all'), 2: () => setKind('photo'), 3: () => setKind('video'),

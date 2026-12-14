@@ -71,8 +71,9 @@ PoGm does not use Google's locations, descriptions, faces and favorites. Photos 
 
 ## Tags, collections, colors and search
 
-- Tags and collections live only in `data/library.db`. Photos are never changed, moved or copied.
+- Tags and collections live only in `data/library.db`. Tagging and sorting never changes, moves or copies a photo.
 - A collection can hold other collections. It shows only the photos added to it, not those of the collections inside it.
+- Delete removes the real file from the drive, for good. USB sticks have no Recycle Bin. Copies that PoGm hides in a Google backup are deleted too.
 - The eye next to a folder hides its photos from the library, search, tags and collections. Click the folder's name to still open it. Nothing is deleted.
 - Filters combine: every tag, color, folder, collection and name must match.
 - Search takes words for what is in a picture, `#tag`, color names such as `salmon`, hex codes such as `#3b78d8`, and file and folder names.
@@ -88,6 +89,8 @@ PoGm does not use Google's locations, descriptions, faces and favorites. Photos 
 | # | Edit tags of the selection, or of the photo in focus |
 | C | Add to a collection |
 | X, Ctrl+click, Shift+click, Ctrl+A | Select one, one, a range, all |
+| R | Select the whole row |
+| Delete | Delete the selection, or the photo in focus, from the drive. Asks first |
 | Arrows or H J K L | Move |
 | Enter, Esc | Open, close. Esc also clears the selection |
 | I | Details in the viewer |
@@ -111,6 +114,7 @@ Copy a file in `app/themes/`, change the name on its first line and its tokens, 
 | `app/server/volume.js` | Recognises a drive when its letter or the computer changes |
 | `app/server/media.js` | Reads one file: size, date, EXIF, thumbnail |
 | `app/server/google.js` | Dates, albums and double photos of a Google Photos backup |
+| `app/server/remove.js` | Deletes files from the drive, with their hidden copies |
 | `app/server/server.js` | Local web server: pages, thumbnails, originals, scans |
 | `app/server/color.js` | Finds the main colors of a picture and compares colors |
 | `app/server/organize.js` | Tags, collections and filters |
@@ -127,7 +131,7 @@ Copy a file in `app/themes/`, change the name on its first line and its tokens, 
 
 ## Rules the code keeps
 
-- Original files are only read.
+- Original files are only read. The one exception is `remove.js`, which deletes what the user selected, after asking. It skips a file that changed since the last scan.
 - A file that disappears is marked `missing`. Its row stays, so its tags and collections survive.
 - A folder that cannot be opened, or a drive that is unplugged, never marks files as missing.
 - Only the browser opened by the start file can reach the gallery, and the page cannot load anything from the internet.

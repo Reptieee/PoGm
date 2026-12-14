@@ -267,3 +267,20 @@ test('a library that was copied to another drive asks once what to do', async ()
   await withServer(dir, async () => { await post('/api/reset', {}); });
   await withServer(dir, async () => { assert.equal(await copied(), false); assert.equal((await json('/api/library')).id.length, 0); });
 });
+
+test('deleting asks first, and refuses other sites and bad input', async () => {
+  const dir = join(tmp, 'delete'), mine = join(dir, 'pics'), file = join(mine, 'x.png');
+  mkdirSync(mine, { recursive: true });
+  writeFileSync(file, await sharp({ create: { width: 90, height: 90, channels: 3, background: 'navy' } }).png().toBuffer());
+  await withServer(join(dir, 'data'), async () => {
+    await scan(mine);
+    const ids = (await json('/api/library')).id, there = () => readFileSync(file).length > 0;
+    assert.equal((await post('/api/delete', { ids, dry: false }, { origin: 'http://evil.example' })).status, 403);
+    assert.equal((await post('/api/delete', { ids })).status, 400, 'it must say whether it is real');
+    assert.equal(JSON.parse((await post('/api/delete', { ids, dry: true })).body).files, 1);
+    assert.ok(there());
+    assert.equal(JSON.parse((await post('/api/delete', { ids, dry: false })).body).files, 1);
+    assert.throws(there, { code: 'ENOENT' });
+    assert.deepEqual((await json('/api/library')).id, []);
+  });
+});

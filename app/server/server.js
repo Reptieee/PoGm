@@ -10,6 +10,7 @@ import { colorTest, readPalette } from './color.js';
 import { emptyDb, openDb } from './db.js';
 import { needsPreview, preview, transcode } from './media.js';
 import { organizer, tagName } from './organize.js';
+import { removeFiles } from './remove.js';
 import { APP_ROOT, fillColors } from './scan.js';
 import { BEST, models } from './qwen.js';
 import { drives, volumeOf } from './volume.js';
@@ -210,6 +211,15 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       child.on('error', () => { if (res.headersSent) res.destroy(); else send(res, 501, { error: 'ffmpeg not found' }); });
       child.on('spawn', () => { res.writeHead(200, { 'Content-Type': 'video/mp4' }); child.stdout.pipe(res); });
       res.on('close', () => child.kill());
+    },
+
+    // dry: says what would go, so the page can ask first.
+    'POST /api/delete': async (req, res) => {
+      const { ids, dry } = await readIds(req);
+      if (typeof dry !== 'boolean') throw new HttpError(400, 'Expected dry to be true or false');
+      if (job?.running || reader?.running) throw new HttpError(409, 'PoGm is still busy with your photos. Wait until it is done, or stop it first.');
+      send(res, 200, await removeFiles(db, ids, id => mountOf(id, true), { dry }));
+      left.at = 0;
     },
 
     'GET /api/organize': async (req, res) => send(res, 200, organize.list()),

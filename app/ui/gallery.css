@@ -76,6 +76,11 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; display
 .tile:hover .check, .tile:focus-visible .check, .picking .check { opacity: 1; }
 .tile[aria-pressed=true] .check { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .tile[aria-pressed=true]::before { content: ""; position: absolute; inset: 0; z-index: 1; border: 4px solid var(--accent); border-radius: inherit; }
+/* Selects a whole row. Shows while the mouse is over that row, or while something is selected. */
+.pickrow { position: absolute; z-index: 3; min-height: 0; padding: 0 10px 0 7px; gap: 4px; border: 1.5px solid #fff; border-radius: 99px; background: #000a; color: #fff; font-size: 12px; opacity: 0; pointer-events: none; }
+.pickrow svg { width: 13px; height: 13px; }
+.pickrow.near, .pickrow:hover, .pickrow:focus-visible, .picking .pickrow { opacity: 1; pointer-events: auto; }
+.pickrow[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 #picked { position: absolute; z-index: 1; bottom: 18px; left: calc(50% - 23px); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 18px; white-space: nowrap; background: var(--pop); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 14px 40px #0006; }
 #picked strong { margin-right: 10px; font-weight: 600; }
 
@@ -140,6 +145,7 @@ dialog::backdrop { background: #0006; }
 [role=option][aria-selected] kbd { color: inherit; }
 #commands p { padding: 14px 12px; color: var(--muted); }
 
+#fresh .danger { background: var(--bad); color: var(--pop); }
 #picker, #fresh { width: min(520px, 92vw); padding: 20px; }
 #picker h2, #fresh h2 { font-size: 20px; }
 #fresh p:not(.error) { margin-top: 10px; line-height: 1.5; white-space: pre-line; }
