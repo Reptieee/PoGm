@@ -4,7 +4,8 @@ import { basename, join, resolve } from 'node:path';
 import { palette } from './color.js';
 import { openDb, transaction } from './db.js';
 import { readGoogle } from './google.js';
-import { fallbackTaken, kindOf, readMedia, ToolMissing } from './media.js';
+import { fallbackTaken, isScreenshot, kindOf, readMedia, ToolMissing } from './media.js';
+import { placeOf } from './places.js';
 import { folderPrefix, relPath, volumeId, volumeOf } from './volume.js';
 
 export const APP_ROOT = resolve(import.meta.dirname, '../..');
@@ -59,10 +60,10 @@ export async function scan(db, folder, onProgress = () => {}) {
   }
 
   const counts = { found: 0, indexed: 0, moved: 0, unchanged: 0, failed: 0, retryLater: 0, missing: 0, albums: 0, copies: 0, unreadable: [] };
-  const upsert = db.prepare(`INSERT INTO media(id, volume_id, path, kind, size, mtime, taken, width, height, duration, exif, colors, error, thumbed, google, copy_of)
-    VALUES(:id, :vol, :path, :kind, :size, :mtime, :taken, :width, :height, :duration, :exif, :colors, :error, :thumbed, :google, :copy_of)
+  const upsert = db.prepare(`INSERT INTO media(id, volume_id, path, kind, size, mtime, taken, width, height, duration, exif, colors, error, thumbed, google, copy_of, shot, place)
+    VALUES(:id, :vol, :path, :kind, :size, :mtime, :taken, :width, :height, :duration, :exif, :colors, :error, :thumbed, :google, :copy_of, :shot, :place)
     ON CONFLICT DO UPDATE SET volume_id=excluded.volume_id, path=excluded.path, size=excluded.size, mtime=excluded.mtime, taken=excluded.taken, width=excluded.width,
-      height=excluded.height, duration=excluded.duration, exif=excluded.exif, colors=excluded.colors, error=excluded.error, thumbed=excluded.thumbed, google=excluded.google, copy_of=excluded.copy_of, missing=0
+      height=excluded.height, duration=excluded.duration, exif=excluded.exif, colors=excluded.colors, error=excluded.error, thumbed=excluded.thumbed, google=excluded.google, copy_of=excluded.copy_of, shot=excluded.shot, place=excluded.place, missing=0
     RETURNING id`);
   const putThumb = db.prepare('INSERT OR REPLACE INTO thumbs.thumb VALUES(?, ?)');
   const dropThumb = db.prepare('DELETE FROM thumbs.thumb WHERE media_id=?');
@@ -81,7 +82,7 @@ export async function scan(db, folder, onProgress = () => {}) {
     onProgress(counts);
   }
 
-  const sameSize = db.prepare('SELECT id, volume_id, path, mtime, missing, taken, google, copy_of FROM media WHERE size=?');
+  const sameSize = db.prepare('SELECT id, volume_id, path, mtime, missing, taken, google, copy_of, place FROM media WHERE size=?');
   const claimed = new Set();
   /** Finds the entry of a file that was moved or renamed, so its tags and collections follow it. */
   async function movedFrom(file, st, mtime) {
@@ -113,7 +114,7 @@ export async function scan(db, folder, onProgress = () => {}) {
     if (moved) { gone.delete(moved.path.normalize('NFC')); counts.moved++; }
     const row = { id: (old ?? moved)?.id ?? null, vol, path, kind, size: st.size, mtime, taken: fallbackTaken(st.mtimeMs),
       width: null, height: null, duration: null, exif: null, colors: null, error: null, thumbed: 0,
-      google: moved?.google ?? null, copy_of: moved?.copy_of ?? null };
+      google: moved?.google ?? null, copy_of: moved?.copy_of ?? null, shot: 0, place: moved?.place ?? null };
     // Online-only OneDrive files take no disk space. Reading one would start a download.
     if (process.platform === 'win32' && st.blocks === 0 && st.size > 4096 && !file.startsWith('\\\\')) {
       counts.retryLater++;
@@ -133,6 +134,9 @@ export async function scan(db, folder, onProgress = () => {}) {
         else { row.error = e.message; counts.failed++; }
       }
     }
+    row.shot = Number(isScreenshot(path, row.exif));
+    const { latitude, longitude } = JSON.parse(row.exif ?? '{}');
+    if (latitude != null) row.place = placeOf(latitude, longitude);
     batch.push(row);
   }
 

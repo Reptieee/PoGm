@@ -29,6 +29,7 @@ export function icon(name) {
 // "taken" holds camera clock time stored as UTC, so always format it as UTC.
 const format = options => { const f = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', ...options }); return ms => f.format(ms); };
 export const monthName = format({ month: 'long', year: 'numeric' });
+export const shortDay = format({ day: 'numeric', month: 'short', year: 'numeric' });
 export const dayName = format({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 export const fullDate = format({ dateStyle: 'full', timeStyle: 'short' });
 

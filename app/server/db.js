@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isScreenshot } from './media.js';
 
 /**
  * Opens the library. Thumbnails sit in their own attached file so it can be
@@ -61,6 +62,8 @@ export function openDb(dir) {
       missing INTEGER NOT NULL DEFAULT 0, -- gone at last scan. The row stays, so tags survive.
       google INTEGER,                     -- in a Google backup: 1 = Google's date was used, 0 = it has none
       copy_of INTEGER,                    -- the media id that is shown instead, for a file the backup holds twice
+      shot INTEGER NOT NULL DEFAULT 0,    -- 1 = a screenshot
+      place TEXT,                         -- 'US|Alaska|Anchorage', '' = unknown, null = not looked up yet
       UNIQUE(volume_id, path)
     );
     CREATE INDEX IF NOT EXISTS media_size ON media(size); -- finds moved files
@@ -103,15 +106,26 @@ export function openDb(dir) {
   `);
 
   // Libraries made by older versions lack these columns.
-  for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER'], ['folder', 'hidden', 'INTEGER NOT NULL DEFAULT 0']]) {
+  for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER'], ['folder', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+    ['media', 'shot', 'INTEGER NOT NULL DEFAULT 0'], ['media', 'place', 'TEXT']]) {
     if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
   // Holds every column the timeline needs, so listing the library reads the stick in order instead of jumping around.
-  db.exec(`DROP INDEX IF EXISTS media_timeline; DROP INDEX IF EXISTS media_list;
-    CREATE INDEX IF NOT EXISTS media_shown ON media(taken DESC, id DESC, width, height, kind, duration, thumbed, size, copy_of) WHERE missing=0 AND copy_of IS NULL;
+  db.exec(`DROP INDEX IF EXISTS media_timeline; DROP INDEX IF EXISTS media_list; DROP INDEX IF EXISTS media_shown;
+    CREATE INDEX IF NOT EXISTS media_view ON media(taken DESC, id DESC, width, height, kind, duration, thumbed, size, copy_of, shot) WHERE missing=0 AND copy_of IS NULL;
+    CREATE INDEX IF NOT EXISTS media_place ON media(place) WHERE place>'';
     CREATE INDEX IF NOT EXISTS media_copy ON media(copy_of) WHERE copy_of IS NOT NULL`);
   // Version 1 finds colours in a better way. Dropping the old ones makes fillColors read them again.
   if (db.prepare('PRAGMA user_version').get().user_version < 1) db.exec('BEGIN IMMEDIATE; UPDATE media SET colors=NULL WHERE colors IS NOT NULL; PRAGMA user_version=1; COMMIT');
+  // Version 2 knows screenshots, and puts Google albums with the same name into one collection.
+  if (db.prepare('PRAGMA user_version').get().user_version < 2) {
+    transaction(db, () => {
+      const mark = db.prepare('UPDATE media SET shot=1 WHERE id=?');
+      for (const r of db.prepare(`SELECT id, path, exif FROM media WHERE kind='image'`).all()) if (isScreenshot(r.path, r.exif)) mark.run(r.id);
+      groupAlbums(db);
+      db.exec('PRAGMA user_version=2');
+    });
+  }
   // Tiny: holds only files that still need their colours read.
   db.exec('CREATE INDEX IF NOT EXISTS media_uncolored ON media(id) WHERE colors IS NULL AND thumbed=1');
 
@@ -125,6 +139,18 @@ export function openDb(dir) {
       COMMIT;`);
   }
   return db;
+}
+
+/** Google names every album without a title "Untitled". Puts Google albums that share a name into one collection of that name. */
+export function groupAlbums(db) {
+  const google = 'a.id IN (SELECT album_id FROM google_album)';
+  for (const { name, n } of db.prepare(`SELECT name, count(*) n FROM album a WHERE parent_id IS NULL AND ${google} GROUP BY name`).all()) {
+    // The group of an earlier scan: same name, and it holds a Google album of that name.
+    const group = db.prepare(`SELECT g.id FROM album g WHERE g.parent_id IS NULL AND g.name=? AND EXISTS (SELECT 1 FROM album a WHERE a.parent_id=g.id AND a.name=g.name AND ${google})`).get(name)?.id;
+    if (n < 2 && group == null) continue;
+    const id = group ?? db.prepare('INSERT INTO album(name) VALUES(?)').run(name).lastInsertRowid;
+    db.prepare(`UPDATE album AS a SET parent_id=:id WHERE parent_id IS NULL AND name=:name AND id<>:id AND ${google}`).run({ id, name });
+  }
 }
 
 /** Makes the library as empty as a new one, so nothing of the old one can be read from the files. */

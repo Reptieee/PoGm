@@ -22,6 +22,15 @@ export function kindOf(name) {
   return IMAGE.has(ext) ? 'image' : VIDEO.has(ext) ? 'video' : null;
 }
 
+const SCREENSHOT = /screen[ _-]?(shot|cap)|bildschirmfoto|schermafbeelding|captura de |capture d.[eé]cran|zrzut ekranu|sn[ií]mek obrazovky|снимок экрана|צילום מסך|スクリーンショット/i;
+/** Goes by the name, or the folder it is in. iPhones call photos and screenshots the same, but only screenshots are PNG. */
+// shortcut: renamed screenshots are missed, let Qwen decide if that happens a lot.
+export function isScreenshot(path, exif) {
+  if (kindOf(path) !== 'image') return false;
+  const [folder, name] = ['', ...path.normalize('NFC').split('/')].slice(-2);
+  return SCREENSHOT.test(name) || /^screenshots?$/i.test(folder) || (/^img_\d+(\(\d+\))?\.png$/i.test(name) && !/"(Make|FNumber)"/.test(exif ?? ''));
+}
+
 /** A missing tool is a problem with this computer, not with the file. The scanner retries such files next time. */
 export class ToolMissing extends Error {}
 
@@ -103,7 +112,10 @@ async function readVideo(file) {
   // shortcut: UTC-only videos use this computer's time zone, read the GPS zone if trips abroad sort wrong.
   // Cameras with no clock write 1904 or 1970.
   const taken = apple ? exifTime(apple.slice(0, 19)) : utc > Date.UTC(1980) ? localWallClock(utc) : null;
-  return { width, height, duration, taken, thumb: await thumbnail(png) };
+  // Phones write "+37.7858-122.4064/".
+  const [, latitude, longitude] = /^([+-]\d+\.\d+)([+-]\d+\.\d+)/.exec(format.tags?.['com.apple.quicktime.location.ISO6709'] ?? format.tags?.location ?? '') ?? [];
+  const exif = latitude ? JSON.stringify({ latitude: +latitude, longitude: +longitude }) : null;
+  return { width, height, duration, taken, exif, thumb: await thumbnail(png) };
 }
 
 /** Reads one file. Never writes to it. Throws if it cannot be decoded. */

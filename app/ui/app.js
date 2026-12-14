@@ -1,7 +1,9 @@
-import { api, bytes, clock, dayName, el, icon } from './api.js';
+import { api, bytes, clock, dayName, el, icon, monthName } from './api.js';
 import { Grid } from './grid.js';
+import { Helper } from './helper.js';
 import { colorName, Organizer } from './organize.js';
 import { Palette } from './palette.js';
+import { placeName } from './places.js';
 import { Themes } from './theme.js';
 import { Viewer } from './viewer.js';
 
@@ -10,7 +12,7 @@ const settings = { rowHeight: 200, squares: false, sidebar: true, stats: true, s
 let saving;
 const save = () => { clearTimeout(saving); saving = setTimeout(() => api('settings', settings).catch(report), 400); };
 
-const NONE = { kind: 'all', folder: null, album: null, tags: [], colors: [], name: '', shows: '' };
+const NONE = { kind: 'all', folder: null, album: null, tags: [], colors: [], name: '', shows: '', place: '', shots: null };
 const filter = { ...NONE }, picked = new Set();
 let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice = '';
 const report = e => { notice = e.message; drawStatus(); };
@@ -23,7 +25,9 @@ grid.squares = settings.squares;
 const themes = new Themes(await api('themes'), settings, save, t => { $('#s-theme').textContent = t.name; grid.relayout(); });
 
 const palette = new Palette($('#palette'));
-const organizer = new Organizer({ palette, filter, report,
+const unfolded = new Set(settings.unfolded);
+const organizer = new Organizer({ palette, filter, report, ask, closeAsk: () => askBox.close(), open: unfolded,
+  onFold: () => { settings.unfolded = [...unfolded].filter(id => organizer.album(id)); save(); },
   apply: patch => { Object.assign(filter, patch); organizer.draw(); drawFolders(); load().catch(report); },
   // A changed tag or collection can change what belongs on screen. Wait for the viewer, so its photo stays put.
   async changed() {
@@ -38,23 +42,45 @@ viewer.onClose = () => { if (stale) { stale = false; organizer.changed().catch(r
 
 // --- library ---
 
-async function load() {
-  const start = performance.now();
+function query(filter) {
   const q = new URLSearchParams();
-  for (const key of ['folder', 'album', 'name', 'shows']) if (filter[key]) q.set(key, filter[key]);
+  for (const key of ['folder', 'album', 'name', 'shows', 'place']) if (filter[key]) q.set(key, filter[key]);
   for (const t of filter.tags) q.append('tag', t);
   for (const c of filter.colors) q.append('color', c);
-  const turn = load.turn = (load.turn ?? 0) + 1, next = await api('library?' + q);
+  return 'library?' + q;
+}
+
+async function load() {
+  const start = performance.now();
+  const turn = load.turn = (load.turn ?? 0) + 1, next = await api(query(filter));
   if (turn !== load.turn) return 0; // a newer filter is already on its way
   lib = next;
   show();
   return performance.now() - start;
 }
 
+const monthOf = ms => { const d = new Date(ms); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth()); };
+/** Puts the screenshots of each month into one box, at the start of that month. Returns [view, stacks] for the grid. */
+function stackShots(all) {
+  const view = [], stacks = new Map();
+  for (let i = 0; i < all.length;) {
+    const start = monthOf(lib.taken[all[i]]), shots = [], rest = [];
+    for (; i < all.length && lib.taken[all[i]] >= start; i++) (lib.shot[all[i]] ? shots : rest).push(all[i]);
+    if (shots.length) { stacks.set(view.length, shots); view.push(shots[0]); }
+    for (const v of rest) view.push(v);
+  }
+  return [view, stacks];
+}
+
 function show() {
   const want = { photo: 0, video: 1 }[filter.kind], view = [];
-  for (let i = 0; i < lib.id.length; i++) if (want === undefined || lib.video[i] === want) view.push(i);
-  grid.setItems(lib, view);
+  const open = v => !filter.shots || (lib.shot[v] && (filter.shots === 'all' || monthOf(lib.taken[v]) === filter.shots)); // shots: a month, or 'all'
+  for (let i = 0; i < lib.id.length; i++) if ((want === undefined || lib.video[i] === want) && open(i)) view.push(i);
+  const plain = !(filter.shots || filter.album || filter.tags.length || filter.colors.length || filter.name || filter.shows || filter.place);
+  const back = show.shots && !filter.shots;
+  show.shots = filter.shots;
+  grid.setItems(lib, ...(plain ? stackShots(view) : [view]));
+  if (back) grid.setFocus(grid.focus); // at the box again
   const here = new Set(view.map(v => lib.id[v]));
   for (const id of picked) if (!here.has(id)) picked.delete(id); // never change photos the user cannot see
 
@@ -90,6 +116,8 @@ function show() {
 function filters() {
   const folder = status.folders.find(f => f.id === filter.folder), album = organizer.album(filter.album);
   return [
+    ...(filter.shots ? [[filter.shots === 'all' ? 'Screenshots' : `Screenshots, ${monthName(filter.shots)}`, () => organizer.apply({ shots: null })]] : []),
+    ...(filter.place ? [[placeName(filter.place), () => organizer.apply({ place: '' })]] : []),
     ...(filter.shows ? [[`Showing ${filter.shows}`, () => organizer.apply({ shows: '' })]] : []),
     ...(filter.name ? [[`"${filter.name}"`, () => organizer.apply({ name: '' })]] : []),
     ...(folder ? [[folder.name, () => organizer.apply({ folder: null })]] : []),
@@ -118,33 +146,34 @@ function drawPicked() {
   grid.drawPicked();
 }
 function pick(i) {
-  const id = grid.id(i);
-  if (id == null) return;
-  if (!picked.delete(id)) picked.add(id);
+  if (grid.view[i] === undefined) return;
+  const ids = grid.ids(i), all = ids.every(id => picked.has(id));
+  for (const id of ids) if (all) picked.delete(id); else picked.add(id);
   anchor = i;
   drawPicked();
 }
 /** Selects the whole row, or unselects it if all of it was selected. */
 function pickRow(i) {
-  if (!grid.view.length) return;
+  if (!grid.view.length || !grid.rowItems(i).length) return;
   const ids = grid.rowItems(i).map(k => grid.id(k)), all = ids.every(id => picked.has(id));
   for (const id of ids) if (all) picked.delete(id); else picked.add(id);
   anchor = i;
   drawPicked();
 }
 function pickAll() {
-  for (let i = 0; i < grid.view.length; i++) picked.add(grid.id(i));
+  for (let i = 0; i < grid.view.length; i++) if (!grid.stacks.has(i)) picked.add(grid.id(i)); // a box has its own check
   drawPicked();
 }
 function clickTile(i, e) {
   if (e.shiftKey && picked.size) {
-    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) picked.add(grid.id(k));
+    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) if (!grid.stacks.has(k)) picked.add(grid.id(k));
     drawPicked();
   } else if (picked.size || e.ctrlKey || e.metaKey || e.target.closest('.check')) pick(i);
+  else if (grid.stacks.has(i)) organizer.apply({ shots: monthOf(grid.lib.taken[grid.view[i]]) });
   else viewer.show(i);
 }
 /** The selection, or else the photo in focus. */
-const target = () => picked.size ? [...picked] : grid.view.length ? [grid.id()] : [];
+const target = () => picked.size ? [...picked] : grid.view.length && !grid.stacks.has(grid.focus) ? [grid.id()] : [];
 const unpick = () => { picked.clear(); drawPicked(); };
 
 // --- scanning ---
@@ -162,7 +191,7 @@ async function poll() {
       wait = 1000;
       // Show new photos while scanning, but spend little time on it in a large library.
       if (poll.seen !== status.scan.counts?.found && Date.now() > (poll.next ?? 0)) { poll.seen = status.scan.counts?.found; poll.next = Date.now() + Math.max(3000, 20 * await load()); }
-    } else if (was.scan?.running) await load();
+    } else if (was.scan?.running) await Promise.all([organizer.refresh(), load()]);
     drawStatus();
   } catch (e) { report(e); }
   clearTimeout(poll.timer);
@@ -205,6 +234,7 @@ function drawStatus() {
     c.albums && `${n(c.albums)} Google ${c.albums === 1 ? 'album' : 'albums'} added`, c.copies && `${n(c.copies)} ${c.copies === 1 ? 'copy' : 'copies'} hidden`,
     c.retryLater && `${n(c.retryLater)} skipped for now`, c.unreadable.length && `${n(c.unreadable.length)} folders could not be opened`].filter(Boolean).join(', ');
   const r = status.reader, read = $('#read');
+  $('#ask').hidden = !r;
   if (!s?.running && r?.running) text = r.total ? `Reading photos: ${n(r.done)} of ${n(r.total)}` : 'Starting Qwen. This can take a minute from a USB stick.';
   else if (!s?.running && r?.error) text = r.error;
   else if (!s?.running && r?.finished) text = [`${n(r.done)} read`, r.failed && `${n(r.failed)} unreadable`, r.offline && `${n(r.offline)} skipped, not connected`].filter(Boolean).join(', ');
@@ -285,28 +315,31 @@ Your photo and video files are not deleted.`,
     ['Cancel', () => askBox.close()],
     ['Delete and start empty', async () => { clearTimeout(saving); await api('reset', {}); location.reload(); }, true]);
 }
-/** Deletes files from the drive, after asking. ids: photos and videos on screen. */
-async function remove(ids) {
+/** Deletes files from the drive, after asking. note: comes first in the question. look: shows the photos instead. */
+async function remove(ids, note = '', look) {
   if (!ids.length) return;
   const plan = await api('delete', { ids, dry: true }), many = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
   const skipped = [plan.away && `${many(plan.away, 'file is', 'files are')} on a drive that is not connected`, plan.changed && `${many(plan.changed, 'file has', 'files have')} changed since the last scan`,
     plan.failed && `${many(plan.failed, 'file', 'files')} cannot be opened`].filter(Boolean).join(', and ');
   const left = skipped && `\n\nNot deleted: ${skipped}.`;
-  if (!plan.files && skipped) return report(new Error(`Nothing was deleted: ${skipped}.`));
+  if (!plan.files && skipped) throw new Error(`Nothing was deleted: ${skipped}.`);
   const viewing = viewer.dialog.open, at = viewer.index;
   const what = plan.files === 1 ? `"${plan.name}" (${bytes(plan.bytes)})` : `${many(plan.files, 'file', 'files')} (${bytes(plan.bytes)})`;
   ask(ids.length === 1 ? 'Delete this file for good?' : `Delete ${ids.length.toLocaleString()} photos and videos for good?`,
-    (plan.files ? `${what} will be deleted from your drive, not moved to the Recycle Bin. You cannot undo this.` : 'This is already gone from the drive. PoGm will forget it.')
+    (note && note + '\n\n') + (plan.files ? `${what} will be deleted from your drive, not moved to the Recycle Bin. You cannot undo this.` : 'This is already gone from the drive. PoGm will forget it.')
       + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')} in other folders of your Google backup.` : '') + left,
     ['Cancel', () => askBox.close()],
+    ...(look ? [['Show them first', async () => { await look(); askBox.close(); helper.dialog.close(); }]] : []),
     ['Delete for good', async () => {
       if (viewing) viewer.stage.replaceChildren(); // a playing video would keep its file open
       for (const b of askBox.querySelectorAll('button')) b.disabled = true;
       const done = await api('delete', { ids, dry: false }).finally(() => { for (const b of askBox.querySelectorAll('button')) b.disabled = false; });
       askBox.close();
+      helper.dialog.close();
       for (const id of ids) picked.delete(id);
       await Promise.all([organizer.refresh(), load()]);
-      if (viewing) grid.view.length ? viewer.show(Math.min(at, grid.view.length - 1)) : viewer.dialog.close();
+      const near = Math.min(at, grid.view.length - 1), next = grid.photo(near, 1) ?? grid.photo(near, -1);
+      if (viewing) next === undefined ? viewer.dialog.close() : viewer.show(next);
       await poll();
       if (done.failed) report(new Error(`${many(done.failed, 'file', 'files')} could not be deleted. They may be open in another program, or the drive is write-protected.`));
     }, true]);
@@ -317,11 +350,32 @@ Keep it if this copy is for you. Start empty if it is for someone else. The PoGm
   ['Keep the library', async () => { await api('keep', {}); askBox.close(); }],
   ['Start empty', erase]);
 
+// --- asking Qwen ---
+
+const helper = new Helper($('#helper'), {
+  ask, closeAsk: () => askBox.close(), remove,
+  places: () => organizer.places, albums: () => organizer.albums, newest: () => lib?.taken[0], unread: () => status.reader?.left,
+  find: part => api(query({ ...NONE, ...part })),
+  /** kind: all, photos, videos or screenshots. when: from period(), or null. */
+  async show(part, kind, when) {
+    const month = when && when.to - when.from < 32 * 864e5;
+    Object.assign(filter, NONE, part, { shots: kind === 'screenshots' ? month ? when.from : 'all' : null, kind: { photos: 'photo', videos: 'video' }[kind] ?? 'all' });
+    organizer.draw();
+    drawFolders();
+    await load();
+    if (when) grid.goTo(when);
+  },
+  pick(ids) { picked.clear(); for (const id of ids) picked.add(id); drawPicked(); },
+  tag: (ids, name) => organizer.tag(ids, name),
+  collect: (ids, id, name) => organizer.collect(ids, id, name),
+});
+
 // --- buttons and keys ---
 
 const actions = {
   sidebar: () => change({ sidebar: !settings.sidebar }),
   palette: () => palette.open(search),
+  ask: () => { if (status.reader) helper.open(); },
   newAlbum: () => organizer.newAlbum(),
   clearFilters: () => organizer.apply(NONE),
   tag: () => organizer.tagMenu(target()),
@@ -339,14 +393,14 @@ const actions = {
   stopRead: () => api('read/stop', {}).then(poll).catch(report),
   quit: () => api('quit', {}).then(() => { clearTimeout(poll.timer); document.body.append(el('p.bye', { textContent: 'PoGm is closed. Eject the stick before you unplug it.' })); }).catch(report),
 };
-const setKind = kind => { filter.kind = kind; show(); };
+const setKind = kind => { filter.kind = kind; filter.shots = null; show(); };
 const size = step => change({ rowHeight: Math.min(360, Math.max(90, settings.rowHeight + step)) });
 
 const search = {
-  get hint() { return status.reader ? 'Search people, things, words, colors or #tags' : 'Search colors, #tags or names'; },
+  get hint() { return status.reader ? 'Search people, things, places, words or #tags' : 'Search places, colors, #tags or names'; },
   items: q => q ? [...organizer.suggest(q, status.reader), { title: `Files and folders named "${q}"`, run: () => organizer.apply({ name: q }) },
     ...(status.reader?.left && !status.reader.running ? [{ title: `Read ${status.reader.left.toLocaleString()} new photos first`, hint: 'Qwen', run: actions.read }] : [])] : [],
-  get empty() { return status.reader ? 'Try "dog", "orange jacket", words on a sign, "blue" or a #tag.' : 'Try "orange", "#3b78d8", a #tag, or part of a file name.'; },
+  get empty() { return status.reader ? 'Try "dog", "Alaska", "orange jacket", words on a sign, "blue" or a #tag.' : 'Try "orange", "#3b78d8", a #tag, or part of a file name.'; },
 };
 
 document.addEventListener('click', e => {
@@ -356,8 +410,8 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!picker.open && !askBox.open && !$('#viewer').open) palette.dialog.open ? palette.dialog.close() : palette.open(search); return; }
-  if (palette.dialog.open || picker.open || askBox.open || e.target.matches('input, select')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!picker.open && !askBox.open && !helper.dialog.open && !$('#viewer').open) palette.dialog.open ? palette.dialog.close() : palette.open(search); return; }
+  if (palette.dialog.open || picker.open || askBox.open || helper.dialog.open || e.target.matches('input, select')) return;
   const viewing = $('#viewer').open;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !viewing) { e.preventDefault(); return pickAll(); }
   if (e.key === '#') { e.preventDefault(); organizer.tagMenu(viewing ? [grid.id(viewer.index)] : target()); return; } // some keyboards need Alt for #
@@ -366,6 +420,7 @@ document.addEventListener('keydown', e => {
   if (viewing) { if (viewer.key(e)) e.preventDefault(); return; }
   if (e.key === 'Escape' && !$('#customize').hidden) { $('#customize').hidden = true; return; }
   if (e.key === 'Escape' && picked.size) return unpick();
+  if (e.key === 'Escape' && filter.shots) return organizer.apply({ shots: null });
   const keys = {
     ArrowRight: () => grid.setFocus(grid.focus + 1), l: () => grid.setFocus(grid.focus + 1),
     ArrowLeft: () => grid.setFocus(grid.focus - 1), h: () => grid.setFocus(grid.focus - 1),
@@ -373,7 +428,7 @@ document.addEventListener('keydown', e => {
     ArrowUp: () => grid.setFocus(grid.vertical(-1)), k: () => grid.setFocus(grid.vertical(-1)),
     Home: () => grid.setFocus(0), g: () => grid.setFocus(0),
     End: () => grid.setFocus(Infinity), G: () => grid.setFocus(Infinity),
-    x: () => pick(grid.focus), r: () => pickRow(grid.focus), c: actions.collect,
+    x: () => pick(grid.focus), r: () => pickRow(grid.focus), c: actions.collect, q: actions.ask,
     '/': actions.palette, t: actions.customize, T: () => themes.cycle(), '[': actions.sidebar,
     '+': () => size(30), '=': () => size(30), '-': () => size(-30),
     1: () => setKind('all'), 2: () => setKind('photo'), 3: () => setKind('video'),

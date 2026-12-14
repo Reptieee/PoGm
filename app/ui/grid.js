@@ -8,7 +8,7 @@ const MAX_HEIGHT = 15e6; // Firefox stops laying out elements near 17.8 million 
  * but keeps only the visible tiles in the page. So scrubbing is exact at any library size.
  */
 export class Grid {
-  lib = null; view = []; rows = []; height = 0; focus = 0;
+  lib = null; view = []; stacks = new Map(); rows = []; height = 0; focus = 0;
   rowHeight = 200; squares = false;
   #tiles = new Map(); #frame = 0;
 
@@ -29,14 +29,20 @@ export class Grid {
     this.#initScrub();
   }
 
-  /** lib: columns from /api/library. view: positions in those columns, newest first. */
-  setItems(lib, view) {
+  /**
+   * lib: columns from /api/library. view: positions in those columns, newest first.
+   * stacks: boxes that hold all screenshots of a month. Maps a place in view to the positions of what is inside.
+   */
+  setItems(lib, view, stacks = new Map()) {
     const anchor = this.lib && this.scroller.scrollTop > this.grid.offsetTop ? this.lib.id[this.view[this.#rowAt(this.scroller.scrollTop).first]] : null;
     const focused = this.lib?.id[this.view[this.focus]];
-    this.lib = lib; this.view = view;
+    this.lib = lib; this.view = view; this.stacks = stacks;
     for (const t of this.#tiles.values()) t.remove();
     this.#tiles.clear();
-    const find = id => Math.max(0, id == null ? 0 : view.findIndex(v => lib.id[v] === id));
+    const find = id => {
+      const at = id == null ? 0 : view.findIndex(v => lib.id[v] === id);
+      return at < 0 ? [...stacks].find(([, inside]) => inside.some(v => lib.id[v] === id))?.[0] ?? 0 : at;
+    };
     this.focus = find(focused);
     this.layout();
     if (anchor != null) this.scroller.scrollTop = this.#rowOf(find(anchor)).y + this.grid.offsetTop;
@@ -83,7 +89,7 @@ export class Grid {
     this.#marks();
   }
 
-  #ratio(i) { return this.squares ? 1 : Math.min(3, Math.max(0.45, this.lib.ratio[this.view[i]])); }
+  #ratio(i) { return this.squares || this.stacks.has(i) ? 1 : Math.min(3, Math.max(0.45, this.lib.ratio[this.view[i]])); }
 
   /** Last row that passes the test. Rows must be sorted by it. */
   #last(test) {
@@ -115,6 +121,7 @@ export class Grid {
         this.#place(i, () => this.#tile(i), x, row.y, w, row.h);
         x += w + gap;
       }
+      if (!this.rowItems(row.first).length) continue;
       keep.add('r' + row.first);
       this.#place('r' + row.first, () => this.#rowButton(row.first), 8, row.y + row.h - 32, null, 24);
     }
@@ -131,7 +138,20 @@ export class Grid {
     if (w) node.style.width = w + 'px';
   }
 
+  #box(i) {
+    const { lib } = this, inside = this.stacks.get(i), count = inside.length.toLocaleString();
+    const button = el('button.tile.shots', { title: 'Open the screenshots of this month', tabIndex: i === this.focus ? 0 : -1 });
+    button.dataset.i = i;
+    button.setAttribute('aria-label', `Screenshots of ${monthName(lib.taken[inside[0]])}, ${count}`);
+    const shown = inside.filter(v => lib.thumbed[v]);
+    button.append(...shown.slice(0, shown.length < 4 ? 1 : 4).map(v => el('img', { src: `/thumb?id=${lib.id[v]}`, alt: '', decoding: 'async', draggable: false })),
+      el('strong', {}, 'Screenshots', el('small', { textContent: count })), el('span.check', {}, icon('check')));
+    this.#mark(button, i);
+    return button;
+  }
+
   #tile(i) {
+    if (this.stacks.has(i)) return this.#box(i);
     const { lib } = this, v = this.view[i], video = lib.video[v];
     const label = `${video ? 'Video' : 'Photo'}, ${dayName(lib.taken[v])}`;
     const button = el('button.tile', { title: dayName(lib.taken[v]), tabIndex: i === this.focus ? 0 : -1 });
@@ -153,14 +173,18 @@ export class Grid {
     return button;
   }
 
-  /** Positions of everything in the same row. */
-  rowItems(i = this.focus) { const { first, count } = this.#rowOf(i); return Array.from({ length: count }, (_, k) => first + k); }
+  /** Places of all photos in the same row. Leaves out the screenshots box: nobody sees what is in it. */
+  rowItems(i = this.focus) { const { first, count } = this.#rowOf(i); return Array.from({ length: count }, (_, k) => first + k).filter(k => !this.stacks.has(k)); }
 
   id(i = this.focus) { return this.lib?.id[this.view[i]]; }
+  /** The same, as a list: a box stands for everything in it. */
+  ids(i) { return (this.stacks.get(i) ?? [this.view[i]]).map(v => this.lib.id[v]); }
+  /** The first place with a photo, not a box, from i on in steps of 1 or -1. Or undefined. */
+  photo(i, step) { while (this.stacks.has(i)) i += step; return this.view[i] === undefined ? undefined : i; }
 
   /** picked: the shared Set of selected ids. Call after changing it. */
   drawPicked() { for (const node of this.#tiles.values()) if (node.dataset.i) this.#mark(node, +node.dataset.i); }
-  #mark(node, i) { node.setAttribute('aria-pressed', node.matches('.pickrow') ? this.rowItems(i).every(k => this.picked.has(this.id(k))) : this.picked.has(this.id(i))); }
+  #mark(node, i) { node.setAttribute('aria-pressed', node.matches('.pickrow') ? this.rowItems(i).every(k => this.picked.has(this.id(k))) : this.ids(i).every(id => this.picked.has(id))); }
 
   // --- keyboard focus ---
 
@@ -198,6 +222,8 @@ export class Grid {
   }
 
   months() { return this.rows.filter(r => !r.count); }
+  /** Goes to the newest photo in a time span. */
+  goTo({ from, to }) { const row = this.months().find(r => r.start >= from && r.start < to); if (row) this.scrollToRow(row); }
   scrollToRow(row) { this.scroller.scrollTop = row.y + this.grid.offsetTop; this.setFocus(row.first, { scroll: false }); }
   topDate() { return this.rows.length ? this.lib.taken[this.view[this.#rowAt(this.scroller.scrollTop + 1).first]] : null; }
 

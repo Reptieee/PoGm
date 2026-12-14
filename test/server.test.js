@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import sharp from 'sharp';
 import { openDb } from '../app/server/db.js';
+import { models } from '../app/server/qwen.js';
 import { startServer, themes } from '../app/server/server.js';
 
 const tmp = mkdtempSync(join(tmpdir(), 'gallery-server-')), pics = join(tmp, 'pics'), dataDir = join(tmp, 'data');
@@ -121,7 +122,7 @@ test('tags, collections and filters through the page, with bad input refused', a
   assert.equal((await get('/api/library?color=red')).status, 400);
   await post('/api/tags', { ids: [a, b], remove: ['sea-side'] });
   await post('/api/album/delete', { id });
-  assert.deepEqual(await json('/api/organize'), { tags: [], albums: [] });
+  assert.deepEqual(await json('/api/organize'), { tags: [], albums: [], places: [] });
 });
 
 test('a stopped scan can be continued', async () => {
@@ -242,7 +243,7 @@ test('reset leaves nothing of the old library in the files, and keeps the photos
     assert.ok(files()[0].includes('verysecrettag') && files()[1].includes('WEBP'));
     assert.equal((await post('/api/reset', {}, { origin: 'http://evil.example' })).status, 403);
     assert.equal((await post('/api/reset', {})).status, 200);
-    assert.deepEqual([(await json('/api/library')).id, await json('/api/organize'), await json('/api/settings')], [[], { tags: [], albums: [] }, {}]);
+    assert.deepEqual([(await json('/api/library')).id, await json('/api/organize'), await json('/api/settings')], [[], { tags: [], albums: [], places: [] }, {}]);
     assert.deepEqual((await json('/api/status')).folders, []);
     for (const secret of ['verysecrettag', 'VerySecretAlbum', 'scan.tiff', 'pics/']) assert.ok(!files()[0].includes(secret), secret);
     assert.ok(!files()[1].includes('WEBP'));
@@ -283,4 +284,17 @@ test('deleting asks first, and refuses other sites and bad input', async () => {
     assert.throws(there, { code: 'ENOENT' });
     assert.deepEqual((await json('/api/library')).id, []);
   });
+});
+
+test('asking Qwen and moving collections refuse bad input', async () => {
+  for (const text of [undefined, '', ' ', 5, 'x'.repeat(301)]) assert.equal((await post('/api/ask', { text })).status, 400, String(text).slice(0, 9));
+  assert.equal((await post('/api/ask', { text: 'delete all' }, { origin: 'http://evil.example' })).status, 403);
+  for (const body of [{ ids: [1] }, { ids: 'x', to: 1 }, { ids: [999], to: 999 }]) assert.equal((await post('/api/album/merge', body)).status, 400);
+});
+
+test('Qwen turns a sentence into a request, and changes nothing itself', { skip: !models().length && 'Qwen not installed', timeout: 200_000 }, async () => {
+  const before = (await json('/api/library')).id;
+  const r = await post('/api/ask', { text: 'delete all screenshots from march 2022' });
+  assert.deepEqual([r.status, JSON.parse(r.body)], [200, { action: 'delete', kind: 'screenshots', month: 3, year: 2022, place: '', showing: '', name: '' }]);
+  assert.deepEqual((await json('/api/library')).id, before);
 });

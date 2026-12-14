@@ -1,4 +1,5 @@
 import { api, bytes, clock, el, fullDate, icon } from './api.js';
+import { placeName } from './places.js';
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
 
@@ -26,8 +27,8 @@ export class Viewer {
 
   run(action) {
     if (action === 'close') this.dialog.close();
-    if (action === 'prev') this.show(this.index - 1);
-    if (action === 'next') this.show(this.index + 1);
+    if (action === 'prev') this.show(this.grid.photo(this.index - 1, -1));
+    if (action === 'next') this.show(this.grid.photo(this.index + 1, 1));
     if (action === 'info') { this.showInfo = !this.showInfo; this.onInfo(this.showInfo); this.#details(); }
   }
 
@@ -42,8 +43,8 @@ export class Viewer {
   #id(i) { return this.grid.lib.id[this.grid.view[i]]; }
 
   show(i) {
-    const { lib, view } = this.grid;
-    if (i < 0 || i >= view.length) return;
+    const { lib, view } = this.grid, prev = this.grid.photo(i - 1, -1), next = this.grid.photo(i + 1, 1);
+    if (view[i] === undefined) return;
     this.index = i;
     const id = this.#id(i), v = view[i], url = '/original?id=' + id;
     this.note.textContent = '';
@@ -66,11 +67,11 @@ export class Viewer {
       const full = el('img', { src: url, alt: `Photo, ${fullDate(lib.taken[v])}`, draggable: false });
       full.decode().then(() => { if (this.index === i && img.isConnected) img.replaceWith(full); })
         .catch(() => { if (this.index === i) this.#failed(img, id, () => { this.note.textContent = 'This picture cannot be shown.'; }); });
-      for (const n of [i + 1, i - 1]) if (view[n] != null && !lib.video[view[n]]) new Image().src = '/original?id=' + this.#id(n);
+      for (const n of [next, prev]) if (view[n] != null && !lib.video[view[n]]) new Image().src = '/original?id=' + this.#id(n);
     }
     if (!this.dialog.open) this.dialog.showModal();
-    this.dialog.querySelector('.prev').disabled = i === 0;
-    this.dialog.querySelector('.next').disabled = i === view.length - 1;
+    this.dialog.querySelector('.prev').disabled = prev === undefined;
+    this.dialog.querySelector('.next').disabled = next === undefined;
     this.#details();
   }
 
@@ -108,6 +109,7 @@ export class Viewer {
       Camera: [x.Make, x.Model].filter(Boolean).join(' '),
       Lens: x.LensModel,
       Exposure: [x.ExposureTime && shutter, x.FNumber && `f/${x.FNumber}`, x.ISO && `ISO ${x.ISO}`, x.FocalLength && `${Math.round(x.FocalLength)} mm`].filter(Boolean).join(', '),
+      Place: m.place && placeName(m.place),
       Location: x.latitude != null && `${x.latitude.toFixed(5)}, ${x.longitude.toFixed(5)}`,
       Description: x.ImageDescription,
       Artist: x.Artist,

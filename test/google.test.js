@@ -137,5 +137,62 @@ test('the timeline is read from its index alone', () => {
   const db = openDb(mkdtempSync(join(tmp, 'd-'))); // else a stick must jump to every row
   open.push(db);
   const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT id, taken, width, height, kind, duration, thumbed, size FROM media WHERE ${organizer(db).filter({ tags: [], colors: [] }).where} ORDER BY taken DESC, id DESC`).all();
-  assert.match(plan.map(p => p.detail).join(), /COVERING INDEX media_shown/);
+  assert.match(plan.map(p => p.detail).join(), /COVERING INDEX media_view/);
+});
+
+test('places come from the photo itself or from Google, also for a library from before that', async () => {
+  const { root, year, db, o, at, data } = await backup();
+  const where = (latitude, longitude) => ({ geoData: { latitude, longitude, altitude: 0 } });
+  json(join(year, 'beach.png.supplemental-metadata.json'), { ...took('2019-07-01T12:00:00'), ...where(61.2, -149.9) });
+  json(join(year, 'scanned.png.supplemental-metadata.json'), { ...took('1994-08-20T12:00:00'), geoData: 'broken', geoDataExif: { latitude: null } });
+  await scan(db, root);
+  assert.equal(at('2019/beach.png').place, 'US|Alaska|Anchorage');
+  assert.deepEqual([at('scanned.png').place, at('lonely.png').place], ['', null], 'Google knows none, and no JSON yet');
+  const taken = db.prepare('SELECT id, taken, google FROM media ORDER BY id').all();
+  db.exec('UPDATE media SET place=NULL'); // as after an update of PoGm
+  const again = await scan(db, root);
+  assert.equal(again.indexed, 0);
+  assert.equal(at('2019/beach.png').place, 'US|Alaska|Anchorage');
+  assert.deepEqual(db.prepare('SELECT id, taken, google FROM media ORDER BY id').all(), taken, 'dates stay');
+  const count = place => { const { where, values } = o.filter({ tags: [], colors: [], place }); return db.prepare(`SELECT count(*) n FROM media WHERE ${where}`).get(...values).n; };
+  const beach = at('2019/beach.png').copy_of ? 0 : 1; // either copy may be the one that is shown
+  assert.deepEqual(['US', 'US|Alaska', 'US|Alaska|Anchorage', 'US|Al', 'DE'].map(count), [beach, beach, beach, 0, 0]);
+  assert.ok(data);
+});
+
+test('albums with the same name share one collection, also after an update and a later ZIP', async () => {
+  const { root, one, db, o, data } = await backup();
+  for (const n of [1, 2, 3]) { await photo(join(one, `Untitled(${n})/u${n}.png`), `u${n}`); json(join(one, `Untitled(${n})/u${n}.png.json`), took(`2020-0${n}-01T10:00:00`)); json(join(one, `Untitled(${n})/metadata.json`), { title: 'Untitled' }); }
+  await scan(db, root);
+  const tree = (o_ = o) => o_.list().albums.map(a => [a.name, a.parent === null ? 'top' : 'inside', a.count]);
+  const want = [['Untitled', 'top', 3], ['Untitled', 'inside', 1], ['Untitled', 'inside', 1], ['Untitled', 'inside', 1], ['Zomer 2019!', 'top', 1]];
+  const sorted = list => list.sort((a, b) => a[0].localeCompare(b[0]) || b[1].localeCompare(a[1]));
+  assert.deepEqual(sorted(tree()), want);
+
+  const top = o.list().albums.find(a => a.name === 'Untitled' && a.parent === null).id;
+  db.exec(`UPDATE album SET parent_id=NULL; DELETE FROM album WHERE id=${top}; UPDATE media SET shot=0; PRAGMA user_version=1`); // a library from before this version
+  const later = openDb(data);
+  open.push(later);
+  assert.deepEqual(sorted(tree(organizer(later))), want);
+
+  await photo(join(one, 'Untitled(4)/u4.png'), 'u4'); json(join(one, 'Untitled(4)/u4.png.json'), took('2020-04-01T10:00:00')); json(join(one, 'Untitled(4)/metadata.json'), { title: 'Untitled' });
+  await scan(db, root);
+  assert.deepEqual(tree().filter(a => a[1] === 'top').map(a => a[2]).sort(), [1, 4], 'the fourth joins the group');
+});
+
+test('moving all photos of a collection into another keeps every photo, and later ones follow', async () => {
+  const { root, one, db, o } = await backup();
+  await scan(db, root);
+  const zomer = o.list().albums[0].id, inside = o.saveAlbum({ name: 'Inside', parent: zomer }), to = o.saveAlbum({ name: 'All', parent: null });
+  const ids = db.prepare('SELECT id FROM media WHERE copy_of IS NULL ORDER BY id').all().map(r => r.id);
+  o.albumItems(inside, ids.slice(0, 2)); o.albumItems(to, ids.slice(1, 3));
+  assert.equal(o.mergeAlbums([zomer], inside), false, 'not into itself');
+  assert.equal(o.mergeAlbums([zomer], 999), false);
+  const every = new Set([...o.list().albums.find(a => a.id === zomer) && db.prepare('SELECT DISTINCT media_id id FROM album_media').all().map(r => r.id)]);
+  assert.equal(o.mergeAlbums([zomer], to), true);
+  assert.deepEqual(o.list().albums.map(a => [a.name, a.count]), [['All', every.size]]);
+  await photo(join(one, 'Zomer/late.png'), 'late');
+  json(join(one, 'Zomer/late.png.json'), took('2019-07-02T12:00:00'));
+  await scan(db, root);
+  assert.deepEqual(o.list().albums.map(a => [a.name, a.count]), [['All', every.size + 1]], 'a later photo of that album');
 });

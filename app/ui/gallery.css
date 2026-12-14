@@ -55,6 +55,10 @@ kbd { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .side .cta { margin-top: 10px; }
 .side .cta span { flex: none; }
 .row { display: flex; gap: 2px; }
+.side .fold { width: 22px; margin-right: -4px; }
+.fold svg { width: 14px; height: 14px; transition: transform .12s; }
+.fold[aria-expanded=true] svg { transform: rotate(90deg); }
+.row.drop { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-s); }
 .side .row .icon { width: 34px; }
 .row i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
 .row.off > button:first-child { opacity: .55; }
@@ -92,6 +96,12 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; display
 #chips .chip { background: var(--active); color: var(--active-ink); }
 
 .blank { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 12px; }
+/* All screenshots of a month in one box. */
+.tile.shots { display: grid; grid: 1fr 1fr / 1fr 1fr; gap: 2px; }
+.tile.shots img { min-width: 0; min-height: 0; filter: brightness(.45); }
+.tile.shots img:only-of-type { grid-area: 1 / 1 / 3 / 3; }
+.tile.shots strong { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; color: #fff; font-weight: 600; text-shadow: 0 1px 6px #000; }
+.tile.shots small { font-size: 12px; font-weight: 400; }
 .length { position: absolute; right: 6px; bottom: 6px; padding: 1px 7px; border-radius: 99px; background: #000a; color: #fff; font: 11px/1.6 var(--font-mono); }
 
 #stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
@@ -146,15 +156,21 @@ dialog::backdrop { background: #0006; }
 #commands p { padding: 14px 12px; color: var(--muted); }
 
 #fresh .danger { background: var(--bad); color: var(--pop); }
-#picker, #fresh { width: min(520px, 92vw); padding: 20px; }
-#picker h2, #fresh h2 { font-size: 20px; }
+#picker, #fresh, #helper { width: min(520px, 92vw); padding: 20px; }
+#picker h2, #fresh h2, #helper h2 { font-size: 20px; }
 #fresh p:not(.error) { margin-top: 10px; line-height: 1.5; white-space: pre-line; }
 #picker .path { font: 12px var(--font-mono); color: var(--muted); margin: 6px 0 12px; overflow-wrap: anywhere; }
 #picker .list { height: 44vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-s); padding: 6px; }
 #picker .list button { width: 100%; }
 #picker .list p { padding: 10px; color: var(--muted); }
 #picker .error, #fresh .error { color: var(--bad); min-height: 1.5em; margin: 8px 0; }
-#picker footer, #fresh footer { display: flex; justify-content: flex-end; gap: 10px; }
+#helper > p { margin-top: 8px; }
+#helper form { display: flex; gap: 8px; margin: 14px 0 10px; }
+#helper input { flex: 1; min-width: 0; padding: 8px 14px; background: var(--field); border: var(--field-border); border-radius: var(--radius-s); }
+#helper .cta { min-width: 104px; }
+#helper .examples { display: flex; flex-wrap: wrap; gap: 6px; }
+#helper .answer { min-height: 3em; margin: 14px 0 6px; }
+#picker footer, #fresh footer, #helper footer { display: flex; justify-content: flex-end; gap: 10px; }
 
 /* Always dark: photos look best that way in every theme. */
 #viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; background: var(--viewer); color: #fff; }
@@ -200,7 +216,7 @@ dd { margin-bottom: 13px; overflow-wrap: anywhere; font-family: var(--font-info,
   .side .swatch { width: 26px; }
   .tip { display: none; }
   #picked { left: 8px; right: 8px; transform: none; overflow-x: auto; }
-  .search span, .search kbd, #s-date, #s-theme { display: none; }
+  .search span, .search kbd, #ask span, #s-date, #s-theme { display: none; }
   .search { width: auto; }
   #stats { grid-template-columns: 1fr 1fr; }
   #viewer:has(#info:not([hidden])) { grid-template: minmax(0, 1fr) auto / 100%; }

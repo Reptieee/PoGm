@@ -4,8 +4,9 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { transaction } from './db.js';
+import { groupAlbums, transaction } from './db.js';
 import { fallbackTaken } from './media.js';
+import { placeOf } from './places.js';
 
 const DAY = 86_400_000;
 /** Google puts every photo in a folder per year. Those are no albums. */
@@ -44,6 +45,12 @@ function googleTaken(json) {
   return ms && Math.abs(ms) < 8e15 ? fallbackTaken(ms) : null;
 }
 
+/** Where it was taken: Google's own guess or the user's correction first, then what the camera wrote. */
+function googlePlace(json) {
+  for (const g of [json?.geoData, json?.geoDataExif]) { const place = placeOf(g?.latitude, g?.longitude); if (place) return place; }
+  return '';
+}
+
 /**
  * Uses Google's dates, makes a collection of each album, and hides the extra copies. folders: Map of path on the drive to names of JSON files in it.
  * Runs after a scan, so it also works when a ZIP was unpacked into a folder of its own, or when the JSON files came later.
@@ -57,7 +64,7 @@ export async function readGoogle(db, vol, mount, folders) {
     for (const name of names) group.files.set(clean(name), join(mount, dir, name));
   }
   if (groups.size) {
-    for (const r of db.prepare('SELECT id, path, mtime, taken, google FROM media WHERE volume_id=? AND missing=0').iterate(vol)) {
+    for (const r of db.prepare('SELECT id, path, mtime, taken, google, place FROM media WHERE volume_id=? AND missing=0').iterate(vol)) {
       const at = r.path.lastIndexOf('/');
       groups.get(keyOf(r.path.slice(0, Math.max(at, 0))))?.media.push({ ...r, name: r.path.slice(at + 1) });
     }
@@ -65,12 +72,16 @@ export async function readGoogle(db, vol, mount, folders) {
 
   const dated = [], albums = [];
   for (const [key, { files, media }] of groups) {
-    const todo = media.filter(m => m.google !== 1); // 1: done. 0: had no JSON last time. null: new.
-    let google = todo.length < media.length;
+    const todo = media.filter(m => m.google !== 1 || m.place === null); // 1: done. 0: had no JSON last time. null: new.
+    let google = media.some(m => m.google === 1);
     const found = todo.map(m => ({ ...m, json: sidecar(m.name, files) })).sort((a, b) => !a.json - !b.json);
     for (let i = 0; i < found.length; i += 16) {
       const part = found.slice(i, i + 16);
-      await Promise.all(part.map(async m => { m.date = m.json ? googleTaken(await readJson(m.json)) : null; }));
+      await Promise.all(part.map(async m => {
+        const json = m.json ? await readJson(m.json) : null;
+        m.date = googleTaken(json);
+        m.place ??= json && googlePlace(json); // without a JSON it stays open, a later ZIP may hold it
+      }));
       google ||= part.some(m => m.date !== null);
       if (!google) break; // JSON files of something else
     }
@@ -78,7 +89,7 @@ export async function readGoogle(db, vol, mount, folders) {
     for (const m of found) {
       // A camera knows the local time, Google only UTC. But a day apart means the user corrected the date in Google Photos.
       const own = m.taken !== fallbackTaken(m.mtime) && Math.abs(m.taken - m.date) <= DAY;
-      dated.push({ id: m.id, google: m.date === null ? 0 : 1, taken: m.date === null || own ? m.taken : m.date });
+      dated.push({ id: m.id, google: m.date === null && m.google !== 1 ? 0 : 1, place: m.place, taken: m.date === null || own ? m.taken : m.date });
     }
     if (!found.some(m => m.google === null)) continue;
     for (const [name, file] of files) {
@@ -89,7 +100,7 @@ export async function readGoogle(db, vol, mount, folders) {
   }
 
   transaction(db, () => {
-    const setDate = db.prepare('UPDATE media SET taken=:taken, google=:google WHERE id=:id');
+    const setDate = db.prepare('UPDATE media SET taken=:taken, google=:google, place=:place WHERE id=:id');
     for (const d of dated) setDate.run(d);
     result.copies = hideCopies(db, vol);
 
@@ -105,6 +116,7 @@ export async function readGoogle(db, vol, mount, folders) {
       }
       if (id !== null) for (const m of first ? all : fresh) put.run(id, m); // null: the user deleted this collection
     }
+    if (result.albums) groupAlbums(db);
   });
   return result;
 }

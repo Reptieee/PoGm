@@ -10,6 +10,7 @@ import { colorTest, readPalette } from './color.js';
 import { emptyDb, openDb } from './db.js';
 import { needsPreview, preview, transcode } from './media.js';
 import { organizer, tagName } from './organize.js';
+import { fillPlaces } from './places.js';
 import { removeFiles } from './remove.js';
 import { APP_ROOT, fillColors } from './scan.js';
 import { BEST, models } from './qwen.js';
@@ -55,6 +56,9 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   let job = null; // { child, folder, counts, error, running }
   const seenWords = words(db), canRead = models().length > 0;
   let reader = null; // { child, running, stopped, done, total, offline, failed, model, error }
+  let asker = null; // { child, gone, busy }
+  /** Frees the memory, and the stick: Qwen's files stay open until it has stopped. */
+  const stopAsker = async () => { if (!asker) return; if (asker.child.connected) asker.child.disconnect(); await asker.gone; };
   const readMode = () => { const { reader } = readSettings(); return ['best', 'fast'].includes(reader) ? reader : 'auto'; };
   let left = { at: 0, n: 0 };
   /** How many pictures Qwen has not seen yet. Counting a large library takes a moment, so not on every request. */
@@ -148,9 +152,9 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'GET /api/library': async (req, res, url) => {
       const q = url.searchParams, colors = q.getAll('color');
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
-      const { where, values } = organize.filter({ folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), colors, name: q.get('name'), shows: q.get('shows') });
-      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], bytes: 0 };
-      for (const r of db.prepare(`SELECT id, taken, width, height, kind, duration, thumbed, size FROM media
+      const { where, values } = organize.filter({ folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
+      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0 };
+      for (const r of db.prepare(`SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
           WHERE ${where} ORDER BY taken DESC, id DESC`).iterate(...values)) {
         out.id.push(r.id);
         out.taken.push(r.taken);
@@ -158,6 +162,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
         out.video.push(r.kind === 'video' ? 1 : 0);
         out.duration.push(Math.round(r.duration ?? 0));
         out.thumbed.push(r.thumbed);
+        out.shot.push(r.shot);
         out.bytes += r.size;
       }
       send(res, 200, out);
@@ -188,7 +193,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       const mount = await mountOf(r.volume_id);
       const last = db.prepare('SELECT mount FROM volume WHERE id=?').get(r.volume_id).mount;
       send(res, 200, { id, name: basename(r.path), folder: dirname(join(mount ?? last, r.path)), online: !!mount, kind: r.kind,
-        size: r.size, taken: r.taken, width: r.width, height: r.height, duration: r.duration, error: r.error, exif: JSON.parse(r.exif ?? '{}'),
+        size: r.size, taken: r.taken, width: r.width, height: r.height, duration: r.duration, error: r.error, place: r.place, exif: JSON.parse(r.exif ?? '{}'),
         colors: readPalette(r.colors), seen: seenWords.of(id), tags: organize.tagsOf([id]).map(t => t.name) });
     },
 
@@ -244,6 +249,11 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       send(res, 200, { id: saved });
     },
     'POST /api/album/delete': async (req, res) => { organize.deleteAlbum(Number((await readJson(req)).id)); send(res, 200, {}); },
+    'POST /api/album/merge': async (req, res) => {
+      const { ids, to } = await readIds(req);
+      if (!Number.isInteger(to) || !organize.mergeAlbums(ids, to)) throw new HttpError(400, 'These collections cannot go there');
+      send(res, 200, {});
+    },
     'POST /api/album/items': async (req, res) => {
       const { id, ids, remove } = await readIds(req);
       organize.albumItems(Number(id), ids, remove === true);
@@ -292,9 +302,29 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       if (job?.running) { job.stopped = true; job.child.kill(); } // safe at any moment: the next scan continues
       send(res, 200, {});
     },
+    // Only says what Qwen understood. The page asks the user, and then uses the same requests as its buttons.
+    'POST /api/ask': async (req, res) => {
+      const { text } = await readJson(req);
+      if (typeof text !== 'string' || !text.trim() || text.length > 300) throw new HttpError(400, 'Ask in one or two short sentences');
+      if (!canRead) throw new HttpError(501, 'Qwen is not on this stick');
+      if (reader?.running) throw new HttpError(409, 'Qwen is still reading your photos. Stop that first, or ask again later.');
+      if (asker?.busy) throw new HttpError(409, 'Qwen is still thinking about your last question.');
+      if (!asker) {
+        const child = fork(join(import.meta.dirname, 'ask-worker.js')), mine = asker = { child };
+        mine.gone = new Promise(r => child.once('exit', () => { if (asker === mine) asker = null; r(); }));
+      }
+      const mine = asker;
+      mine.busy = true;
+      mine.child.send(text);
+      const reply = await Promise.race([new Promise(r => mine.child.once('message', r)), mine.gone.then(() => ({ error: 'Qwen stopped. Ask again to start it.' }))]);
+      mine.busy = false;
+      if (reply.error) throw new HttpError(500, reply.error);
+      send(res, 200, reply.order);
+    },
     'POST /api/read': async (req, res) => {
       if (!canRead) throw new HttpError(501, 'Qwen is not on this stick');
       if (reader?.running) throw new HttpError(409, 'PoGm is already reading photos');
+      await stopAsker(); // both at once may not fit in memory
       const mounts = {};
       for (const { id } of db.prepare('SELECT id FROM volume').all()) mounts[id] = await mountOf(id, true);
       const child = fork(join(import.meta.dirname, 'read-worker.js'), [dataDir, readMode(), JSON.stringify(mounts)]);
@@ -355,6 +385,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     }
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok));
+  fillPlaces(db).catch(() => {});
   fillColors(db).catch(() => {}); // closing the gallery stops it, the next start continues
   return {
     url: `http://127.0.0.1:${server.address().port}/?t=${token}`,
@@ -365,6 +396,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
         if (reader.child.connected) reader.child.disconnect();
         await gone;
       }
+      await stopAsker();
       server.closeAllConnections();
       await new Promise(r => server.close(r));
       db.close();

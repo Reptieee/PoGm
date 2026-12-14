@@ -20,8 +20,9 @@ export function organizer(db) {
       tags: db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id JOIN media m ON m.id=mt.media_id
         WHERE m.missing=0${visible(db, 'm')} GROUP BY t.id ORDER BY count DESC, t.name`).all(),
       albums: db.prepare(`WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM album UNION SELECT tree.root, a.id FROM album a JOIN tree ON a.parent_id=tree.id)
-        SELECT a.id, a.parent_id parent, a.name, (SELECT count(DISTINCT am.media_id) FROM tree JOIN album_media am ON am.album_id=tree.id
-          JOIN media m ON m.id=am.media_id WHERE tree.root=a.id AND m.missing=0${visible(db, 'm')}) count FROM album a ORDER BY a.name COLLATE NOCASE`).all(),
+        SELECT a.id, a.parent_id parent, a.name, s.count, s.first FROM album a JOIN (SELECT tree.root, count(DISTINCT m.id) count, min(m.taken) first FROM tree LEFT JOIN album_media am ON am.album_id=tree.id
+          LEFT JOIN media m ON m.id=am.media_id AND m.missing=0${visible(db, 'm')} GROUP BY tree.root) s ON s.root=a.id ORDER BY a.name COLLATE NOCASE, s.first DESC`).all(),
+      places: db.prepare(`SELECT place, count(*) count FROM media WHERE place>'' AND missing=0 AND copy_of IS NULL${visible(db, 'media')} GROUP BY place`).all(),
     }),
 
     tagsOf: ids => db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id
@@ -58,17 +59,28 @@ export function organizer(db) {
       if (parent != null && db.prepare(`${TREE} SELECT 1 FROM tree WHERE id=?`).get(id, parent)) return null; // into itself
       return db.prepare('UPDATE album SET name=?, parent_id=? WHERE id=?').run(name, parent ?? null, id).changes ? id : null;
     }),
+    /** Moves everything from some collections, and from those inside them, into another one. The empty ones go away. Returns false if that makes no sense. */
+    mergeAlbums: (from, to) => transaction(db, () => {
+      if (!db.prepare('SELECT 1 FROM album WHERE id=?').get(to) || from.some(id => db.prepare(`${TREE} SELECT 1 FROM tree WHERE id=?`).get(id, to))) return false;
+      for (const id of from) {
+        db.prepare(`${TREE} INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT ?, media_id FROM album_media WHERE album_id IN (SELECT id FROM tree)`).run(id, to);
+        db.prepare(`${TREE} UPDATE google_album SET album_id=? WHERE album_id IN (SELECT id FROM tree)`).run(id, to); // later photos of this album follow
+        db.prepare('DELETE FROM album WHERE id=?').run(id);
+      }
+      return true;
+    }),
     deleteAlbum: id => db.prepare('DELETE FROM album WHERE id=?').run(id), // nested ones go with it, photos stay
     albumItems: (id, ids, remove) => transaction(db, () => remove
       ? db.prepare(`${TREE} DELETE FROM album_media WHERE album_id IN (SELECT id FROM tree) AND media_id IN (SELECT value FROM json_each(?))`).run(id, JSON.stringify(ids))
       : db.prepare(`INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT a.id, v.value FROM album a, ${known} v WHERE a.id=?`).run(JSON.stringify(ids), id)),
 
     /** SQL for a set of filters, all of which must match: { where, values }. */
-    filter({ folder, album, tags, colors, name, shows }) {
+    filter({ folder, album, tags, colors, name, shows, place }) {
       const where = ['missing=0 AND copy_of IS NULL' + (folder ? '' : visible(db, 'media'))], values = [];
       const add = (sql, ...v) => { where.push(sql); values.push(...v); };
       if (folder) add('EXISTS (SELECT 1 FROM folder f WHERE f.id=? AND f.volume_id=media.volume_id AND substr(media.path, 1, length(f.prefix)) = f.prefix)', folder);
       if (album) add(`id IN (${TREE} SELECT media_id FROM album_media WHERE album_id IN (SELECT id FROM tree))`, album);
+      if (place) add(`place>'' AND substr(place || '|', 1, length(?)) = ?`, place + '|', place + '|');
       for (const t of tags) add('id IN (SELECT media_id FROM media_tag WHERE tag_id=(SELECT id FROM tag WHERE name=?))', t);
       for (const c of colors) add('has_color(colors, ?)', c);
       if (shows) {
