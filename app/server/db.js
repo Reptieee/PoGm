@@ -39,6 +39,7 @@ export function openDb(dir) {
       id INTEGER PRIMARY KEY,
       volume_id INTEGER NOT NULL REFERENCES volume(id),
       prefix TEXT NOT NULL,               -- '' for the whole drive, else 'photos/2024/'
+      hidden INTEGER NOT NULL DEFAULT 0,  -- its photos only show when this folder is opened
       UNIQUE(volume_id, prefix)
     );
 
@@ -102,7 +103,7 @@ export function openDb(dir) {
   `);
 
   // Libraries made by older versions lack these columns.
-  for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER']]) {
+  for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER'], ['folder', 'hidden', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
   // Holds every column the timeline needs, so listing the library reads the stick in order instead of jumping around.

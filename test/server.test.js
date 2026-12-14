@@ -148,6 +148,27 @@ test('folders: a covering folder replaces its subfolders, and filters work', asy
   assert.equal((await json('/api/library?folder=99')).id.length, 0);
 });
 
+test('a hidden folder stays out of the library, tags and collections, but can be opened', async () => {
+  const folder = (await json('/api/status')).folders.find(f => f.name === 'pics'), hide = hidden => post('/api/folder', { id: folder.id, hidden });
+  const ids = async q => (await json('/api/library' + q)).id, all = await ids(''), mine = await ids('?folder=' + folder.id);
+  await post('/api/tags', { ids: mine, add: ['hideme'] });
+  const { id: album } = JSON.parse((await post('/api/album', { name: 'Hide me' })).body);
+  await post('/api/album/items', { id: album, ids: mine });
+  const counts = async () => { const o = await json('/api/organize'); return [o.tags.find(t => t.name === 'hideme')?.count ?? 0, o.albums.find(a => a.id === album).count]; };
+  assert.deepEqual([folder.hidden, await counts()], [false, [mine.length, mine.length]]);
+  assert.equal((await hide(true)).status, 200);
+  assert.deepEqual(await ids(''), all.filter(id => !mine.includes(id)));
+  assert.deepEqual([await ids('?tag=hideme'), await ids('?album=' + album), await counts()], [[], [], [0, 0]]);
+  assert.deepEqual(await ids('?folder=' + folder.id), mine);
+  await scan(pics);
+  assert.equal((await json('/api/status')).folders.find(f => f.name === 'pics').hidden, true, 'a scan does not show it again');
+  await hide(false);
+  assert.deepEqual([await ids(''), await counts()], [all, [mine.length, mine.length]]);
+  assert.equal((await post('/api/folder', { id: 'x', hidden: 1 })).status, 400);
+  await post('/api/tag', { name: 'hideme' });
+  await post('/api/album/delete', { id: album });
+});
+
 test('a vanished file or drive gives a clear answer, and the preview stays', async () => {
   const { id } = (await json('/api/status')).folders.find(f => f.name === 'pics');
   const lib = await json('/api/library?folder=' + id);

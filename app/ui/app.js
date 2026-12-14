@@ -77,7 +77,7 @@ function show() {
   $('#empty [data-run=clearFilters]').hidden = !filtered;
   $('#empty h2').textContent = fresh ? 'Add your first folder' : 'Nothing here';
   $('#empty p').textContent = fresh ? 'Pick a folder on this computer or on an external drive. Your files stay where they are.'
-    : filtered ? 'No photo or video matches all of these filters.' + (filter.shows && status.reader?.left ? ` ${status.reader.left.toLocaleString()} are not read yet.` : '') : filter.kind === 'video' ? 'There are no videos in this view.' : 'There are no photos in this view.';
+    : filtered ? 'No photo or video matches all of these filters.' + (filter.shows && status.reader?.left ? ` ${status.reader.left.toLocaleString()} are not read yet.` : '') : filter.kind === 'video' ? 'There are no videos in this view.' : status.folders.some(f => f.hidden) ? 'There are no photos in the folders you show. Press the eye next to a folder to show it again.' : 'There are no photos in this view.';
   $('#empty [data-run=add]').hidden = !fresh;
   drawChips();
   drawPicked();
@@ -167,6 +167,13 @@ async function scan(folder) {
   await poll();
 }
 
+async function hideFolder(f) {
+  await api('folder', { id: f.id, hidden: !f.hidden });
+  if (filter.folder === f.id) filter.folder = null;
+  await Promise.all([poll(), organizer.refresh()]);
+  await load();
+}
+
 function drawFolders() {
   $('#folders').replaceChildren(...status.folders.map(f => {
     const open = el('button', { title: f.path, onclick: () => organizer.apply({ folder: filter.folder === f.id ? null : f.id }) },
@@ -174,7 +181,9 @@ function drawFolders() {
     open.setAttribute('aria-pressed', filter.folder === f.id);
     const sync = el('button.icon', { title: 'Scan for changes', disabled: !f.online, onclick: () => scan(f.path).catch(report) }, icon('sync'));
     sync.setAttribute('aria-label', `Scan ${f.name} for changes`);
-    return el('div.row', {}, open, sync);
+    const eye = el('button.icon', { title: f.hidden ? 'Show in the library' : 'Hide from the library', onclick: () => hideFolder(f).catch(report) }, icon(f.hidden ? 'eye-off' : 'eye'));
+    eye.setAttribute('aria-label', `${f.hidden ? 'Show' : 'Hide'} ${f.name}`);
+    return el('div.row' + (f.hidden ? '.off' : ''), {}, open, eye, sync);
   }));
 }
 

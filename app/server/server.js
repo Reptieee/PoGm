@@ -164,13 +164,20 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
 
     'GET /api/status': async (req, res) => {
       const folders = [];
-      for (const f of db.prepare(`SELECT f.id, f.prefix, f.volume_id, v.mount FROM folder f JOIN volume v ON v.id=f.volume_id ORDER BY f.id`).all()) {
+      for (const f of db.prepare(`SELECT f.id, f.prefix, f.hidden, f.volume_id, v.mount FROM folder f JOIN volume v ON v.id=f.volume_id ORDER BY f.id`).all()) {
         const mount = await mountOf(f.volume_id);
-        folders.push({ id: f.id, name: basename(f.prefix) || mount || f.mount, path: join(mount ?? f.mount, f.prefix), online: !!mount });
+        folders.push({ id: f.id, name: basename(f.prefix) || mount || f.mount, path: join(mount ?? f.mount, f.prefix), online: !!mount, hidden: !!f.hidden });
       }
       const scan = job && { folder: job.folder, counts: job.counts, error: job.error, running: job.running, stopped: !!job.stopped };
       const { child, ...progress } = reader ?? {};
       send(res, 200, { copied, folders, scan, reader: canRead ? { ...progress, left: unread() } : null });
+    },
+
+    'POST /api/folder': async (req, res) => {
+      const { id, hidden } = await readJson(req);
+      if (!Number.isInteger(id) || typeof hidden !== 'boolean') throw new HttpError(400, 'Expected a folder and true or false');
+      db.prepare('UPDATE folder SET hidden=? WHERE id=?').run(Number(hidden), id);
+      send(res, 200, {});
     },
 
     'GET /api/media': async (req, res, url) => {

@@ -57,6 +57,7 @@ kbd { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .row { display: flex; gap: 2px; }
 .side .row .icon { width: 34px; }
 .row i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.row.off > button:first-child { opacity: .55; }
 .row i.on { background: var(--ok); border-color: var(--ok); }
 
 main { grid-area: main; position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }

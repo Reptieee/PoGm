@@ -7,16 +7,21 @@ export const tagName = text => String(text).normalize('NFC').toLowerCase().trim(
 /** A collection and everything nested in it. */
 const TREE = 'WITH RECURSIVE tree(id) AS (SELECT id FROM album WHERE id=? UNION SELECT a.id FROM album a JOIN tree ON a.parent_id=tree.id)';
 
+/** SQL that leaves out photos in hidden folders. Empty if nothing is hidden, so the timeline can still be read from its index alone. */
+// shortcut: a photo a Google backup holds twice goes by the folder of the copy that is shown, look at both if someone hides half a backup.
+const visible = (db, media) => db.prepare('SELECT 1 FROM folder WHERE hidden=1').get()
+  ? ` AND NOT EXISTS (SELECT 1 FROM folder h WHERE h.hidden=1 AND h.volume_id=${media}.volume_id AND substr(${media}.path, 1, length(h.prefix)) = h.prefix)` : '';
+
 /** Tags and virtual folders ("collections"). They live only in the database. Files are never moved. */
 export function organizer(db) {
   const known = '(SELECT value FROM json_each(?) WHERE value IN (SELECT id FROM media))';
   return {
     list: () => ({
       tags: db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id JOIN media m ON m.id=mt.media_id
-        WHERE m.missing=0 GROUP BY t.id ORDER BY count DESC, t.name`).all(),
+        WHERE m.missing=0${visible(db, 'm')} GROUP BY t.id ORDER BY count DESC, t.name`).all(),
       albums: db.prepare(`WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM album UNION SELECT tree.root, a.id FROM album a JOIN tree ON a.parent_id=tree.id)
         SELECT a.id, a.parent_id parent, a.name, (SELECT count(DISTINCT am.media_id) FROM tree JOIN album_media am ON am.album_id=tree.id
-          JOIN media m ON m.id=am.media_id WHERE tree.root=a.id AND m.missing=0) count FROM album a ORDER BY a.name COLLATE NOCASE`).all(),
+          JOIN media m ON m.id=am.media_id WHERE tree.root=a.id AND m.missing=0${visible(db, 'm')}) count FROM album a ORDER BY a.name COLLATE NOCASE`).all(),
     }),
 
     tagsOf: ids => db.prepare(`SELECT t.name, count(*) count FROM media_tag mt JOIN tag t ON t.id=mt.tag_id
@@ -60,7 +65,7 @@ export function organizer(db) {
 
     /** SQL for a set of filters, all of which must match: { where, values }. */
     filter({ folder, album, tags, colors, name, shows }) {
-      const where = ['missing=0 AND copy_of IS NULL'], values = [];
+      const where = ['missing=0 AND copy_of IS NULL' + (folder ? '' : visible(db, 'media'))], values = [];
       const add = (sql, ...v) => { where.push(sql); values.push(...v); };
       if (folder) add('EXISTS (SELECT 1 FROM folder f WHERE f.id=? AND f.volume_id=media.volume_id AND substr(media.path, 1, length(f.prefix)) = f.prefix)', folder);
       if (album) add(`id IN (${TREE} SELECT media_id FROM album_media WHERE album_id IN (SELECT id FROM tree))`, album);

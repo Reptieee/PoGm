@@ -73,6 +73,7 @@ PoGm does not use Google's locations, descriptions, faces and favorites. Photos 
 
 - Tags and collections live only in `data/library.db`. Photos are never changed, moved or copied.
 - A collection can hold other collections. It shows only the photos added to it, not those of the collections inside it.
+- The eye next to a folder hides its photos from the library, search, tags and collections. Click the folder's name to still open it. Nothing is deleted.
 - Filters combine: every tag, color, folder, collection and name must match.
 - Search takes words for what is in a picture, `#tag`, color names such as `salmon`, hex codes such as `#3b78d8`, and file and folder names.
 - The gear next to Tags renames or deletes a tag everywhere. Renaming to an existing tag merges the two.
