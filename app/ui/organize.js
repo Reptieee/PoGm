@@ -21,7 +21,7 @@ export const tagName = text => text.normalize('NFC').toLowerCase().trim().replac
 
 /** Tags, collections and colours: the sidebar lists, the menus, and search suggestions. */
 export class Organizer {
-  tags = []; albums = []; places = [];
+  tags = []; found = []; albums = []; places = [];
 
   /** ask(), closeAsk(): the window that asks first. open: ids of the unfolded collections, onFold() saves them. filter: the shared filter object. apply(patch): changes it and reloads. changed(): tags or collections were edited. */
   constructor({ palette, filter, apply, changed, report, ask, closeAsk, open, onFold }) { Object.assign(this, { palette, filter, apply, changed, report, ask, closeAsk, open, onFold }); }
@@ -73,6 +73,9 @@ export class Organizer {
       el('button.chip', { title: `${t.count.toLocaleString()} items`, onclick: () => this.toggle('tags', t.name) }, el('span', { textContent: '#' + t.name })), this.filter.tags.includes(t.name)));
     if (this.tags.length > 14) tags.push(el('button.chip', { textContent: `${this.tags.length - 14} more`, onclick: () => this.palette.open({ hint: 'Find a tag', items: q => this.#tagItems(q) }) }));
     document.querySelector('#tags').replaceChildren(...tags);
+    document.querySelector('#found-title').hidden = !this.found.length;
+    document.querySelector('#found').replaceChildren(...this.found.map(t => pressed(
+      el('button.chip.auto', { title: `${t.count.toLocaleString()} items, found by Qwen`, onclick: () => this.toggle('found', t.name) }, el('span', { textContent: '#' + t.name })), this.filter.found.includes(t.name))));
     document.querySelector('#no-tags').hidden = this.tags.length > 0;
 
     document.querySelector('#colors').replaceChildren(...Object.entries(COLORS).map(([name, hex]) => {
@@ -99,21 +102,23 @@ export class Organizer {
       ...(exact && !colors.length ? [{ title: `Color: ${q}`, color: exact, run: () => this.toggle('colors', exact) }] : []),
     ];
     const sure = q.startsWith('#') || (exact && !looks) || [`#${tagName(q)}`, `color: ${q.toLowerCase()}`].includes(named[0]?.title.toLowerCase());
+    const auto = this.found.map(t => ({ title: `Found by Qwen: #${t.name}`, hint: t.count.toLocaleString(), tag: '#' + t.name, run: () => this.toggle('found', t.name) }))
+      .filter(t => t.tag.startsWith('#' + tagName(q)));
     const places = q.startsWith('#') ? [] : findPlaces(this.places, q).slice(0, 8)
       .map(p => ({ exact: p.exact, title: `Place: ${placeName(p.key)}`, hint: p.count.toLocaleString(), run: () => this.apply({ place: p.key }) }));
     const whole = places.filter(p => p.exact), part = places.filter(p => !p.exact); // "car" must not end up in Carolina
     const pictures = looks && !q.startsWith('#') ? [{ title: `Pictures showing "${q}"`, run: () => this.apply({ shows: q }) }] : [];
-    return sure ? [...named, ...whole, ...pictures, ...part] : [...whole, ...pictures, ...named, ...part];
+    return sure ? [...named, ...auto, ...whole, ...pictures, ...part] : [...whole, ...pictures, ...auto, ...named, ...part];
   }
 
   // --- menus ---
 
   async tagMenu(ids) {
     if (!ids.length) return;
-    let on;
-    const load = async () => { on = await api('tags/of', { ids }); };
+    let on, auto;
+    const load = async () => { ({ tags: on, found: auto } = await api('tags/of', { ids })); };
     try { await load(); } catch (e) { return this.report(e); }
-    const set = async body => { await this.#do('tags', { ids, ...body }); await load().catch(this.report); };
+    const set = async (body, path = 'tags') => { await this.#do(path, { ids, ...body }); await load().catch(this.report); };
     this.palette.open({
       hint: ids.length > 1 ? `Tag ${ids.length.toLocaleString()} items` : 'Add a tag',
       empty: 'Type a tag name.',
@@ -122,9 +127,10 @@ export class Organizer {
         const add = match(this.tags.filter(t => !full.has(t.name)).map(t => ({ title: '#' + t.name, hint: 'Add', stay: true, name: t.name, run: () => set({ add: [t.name] }) })), name)
           .sort((a, b) => b.name.startsWith(name) - a.name.startsWith(name));
         const remove = match(on.map(t => ({ title: '#' + t.name, hint: t.count === ids.length ? 'Remove' : `Remove from ${t.count.toLocaleString()}`, stay: true, run: () => set({ remove: [t.name] }) })), name);
+        remove.push(...match(auto.map(t => ({ title: '#' + t.name, hint: `Found by Qwen. Remove${ids.length > 1 ? ` from ${t.count.toLocaleString()}` : ''}`, stay: true, run: () => set({ name: t.name }, 'found/remove') })), name));
         const fresh = name && !this.tags.some(t => t.name === name) ? [{ title: '#' + name, hint: 'New tag', stay: true, run: () => set({ add: [name] }) }] : [];
         // Enter on a full name must mean exactly that name. With nothing typed, a second Enter must close, not remove a tag.
-        return name ? [...add.filter(t => t.name === name), ...fresh, ...add.filter(t => t.name !== name), ...remove] : [...(on.length ? [{ title: 'Done', hint: 'Esc', run: () => {} }] : []), ...remove, ...add];
+        return name ? [...add.filter(t => t.name === name), ...fresh, ...add.filter(t => t.name !== name), ...remove] : [...(on.length + auto.length ? [{ title: 'Done', hint: 'Esc', run: () => {} }] : []), ...remove, ...add];
       },
     });
   }

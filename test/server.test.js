@@ -122,7 +122,7 @@ test('tags, collections and filters through the page, with bad input refused', a
   assert.equal((await get('/api/library?color=red')).status, 400);
   await post('/api/tags', { ids: [a, b], remove: ['sea-side'] });
   await post('/api/album/delete', { id });
-  assert.deepEqual(await json('/api/organize'), { tags: [], albums: [], places: [] });
+  assert.deepEqual(await json('/api/organize'), { tags: [], albums: [], found: [], places: [] });
 });
 
 test('a stopped scan can be continued', async () => {
@@ -243,7 +243,7 @@ test('reset leaves nothing of the old library in the files, and keeps the photos
     assert.ok(files()[0].includes('verysecrettag') && files()[1].includes('WEBP'));
     assert.equal((await post('/api/reset', {}, { origin: 'http://evil.example' })).status, 403);
     assert.equal((await post('/api/reset', {})).status, 200);
-    assert.deepEqual([(await json('/api/library')).id, await json('/api/organize'), await json('/api/settings')], [[], { tags: [], albums: [], places: [] }, {}]);
+    assert.deepEqual([(await json('/api/library')).id, await json('/api/organize'), await json('/api/settings')], [[], { tags: [], albums: [], found: [], places: [] }, {}]);
     assert.deepEqual((await json('/api/status')).folders, []);
     for (const secret of ['verysecrettag', 'VerySecretAlbum', 'scan.tiff', 'pics/']) assert.ok(!files()[0].includes(secret), secret);
     assert.ok(!files()[1].includes('WEBP'));

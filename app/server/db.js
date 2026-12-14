@@ -95,8 +95,16 @@ export function openDb(dir) {
     CREATE TABLE IF NOT EXISTS seen(      -- what Qwen saw. size and mtime tell which version of the file it looked at.
       media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
       size INTEGER NOT NULL, mtime INTEGER NOT NULL, model TEXT NOT NULL,
-      about TEXT, things TEXT, words TEXT, error TEXT
+      about TEXT, things TEXT, words TEXT, error TEXT,
+      tagged INTEGER                      -- the version of the lists in found.js that its tags come from
     );
+    CREATE TABLE IF NOT EXISTS found(     -- tags that PoGm made from it, see found.js
+      name TEXT NOT NULL,
+      media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+      off INTEGER NOT NULL DEFAULT 0,     -- 1 = wrong, the user removed it. The row stays, so it does not come back.
+      PRIMARY KEY(name, media_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS found_media ON found(media_id);
     -- The search index over it. porter: "dogs" also finds "dog".
     CREATE VIRTUAL TABLE IF NOT EXISTS seen_text USING fts5(body, content='', contentless_delete=1, tokenize='porter unicode61');
 
@@ -107,7 +115,7 @@ export function openDb(dir) {
 
   // Libraries made by older versions lack these columns.
   for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER'], ['folder', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
-    ['media', 'shot', 'INTEGER NOT NULL DEFAULT 0'], ['media', 'place', 'TEXT']]) {
+    ['media', 'shot', 'INTEGER NOT NULL DEFAULT 0'], ['media', 'place', 'TEXT'], ['seen', 'tagged', 'INTEGER']]) {
     if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
   // Holds every column the timeline needs, so listing the library reads the stick in order instead of jumping around.

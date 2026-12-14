@@ -8,6 +8,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import { pipeline } from 'node:stream';
 import { colorTest, readPalette } from './color.js';
 import { emptyDb, openDb } from './db.js';
+import { fillFound } from './found.js';
 import { needsPreview, preview, transcode } from './media.js';
 import { organizer, tagName } from './organize.js';
 import { fillPlaces } from './places.js';
@@ -152,7 +153,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'GET /api/library': async (req, res, url) => {
       const q = url.searchParams, colors = q.getAll('color');
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
-      const { where, values } = organize.filter({ folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
+      const { where, values } = organize.filter({ folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
       const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0 };
       for (const r of db.prepare(`SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
           WHERE ${where} ORDER BY taken DESC, id DESC`).iterate(...values)) {
@@ -194,7 +195,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       const last = db.prepare('SELECT mount FROM volume WHERE id=?').get(r.volume_id).mount;
       send(res, 200, { id, name: basename(r.path), folder: dirname(join(mount ?? last, r.path)), online: !!mount, kind: r.kind,
         size: r.size, taken: r.taken, width: r.width, height: r.height, duration: r.duration, error: r.error, place: r.place, exif: JSON.parse(r.exif ?? '{}'),
-        colors: readPalette(r.colors), seen: seenWords.of(id), tags: organize.tagsOf([id]).map(t => t.name) });
+        colors: readPalette(r.colors), seen: seenWords.of(id), tags: organize.tagsOf([id]).map(t => t.name), found: organize.foundOf([id]).map(t => t.name) });
     },
 
     'GET /thumb': async (req, res, url) => {
@@ -228,7 +229,13 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     },
 
     'GET /api/organize': async (req, res) => send(res, 200, organize.list()),
-    'POST /api/tags/of': async (req, res) => send(res, 200, organize.tagsOf((await readIds(req)).ids)),
+    'POST /api/tags/of': async (req, res) => { const { ids } = await readIds(req); send(res, 200, { tags: organize.tagsOf(ids), found: organize.foundOf(ids) }); },
+    'POST /api/found/remove': async (req, res) => {
+      const { ids, name } = await readIds(req);
+      if (typeof name !== 'string') throw new HttpError(400, 'Expected a tag name');
+      organize.notFound(ids, name);
+      send(res, 200, {});
+    },
     'POST /api/tags': async (req, res) => {
       const { ids, add, remove } = await readIds(req);
       if (!texts(add) || !texts(remove)) throw new HttpError(400, 'Expected tag names');
@@ -386,6 +393,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok));
   fillPlaces(db).catch(() => {});
+  fillFound(db).catch(() => {});
   fillColors(db).catch(() => {}); // closing the gallery stops it, the next start continues
   return {
     url: `http://127.0.0.1:${server.address().port}/?t=${token}`,

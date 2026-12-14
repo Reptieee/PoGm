@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../app/server/db.js';
+import { fillFound, foundIn } from '../app/server/found.js';
 import { organizer } from '../app/server/organize.js';
 import { wordQuery, words } from '../app/server/words.js';
 
@@ -55,4 +56,32 @@ test('every picture can be read again and again', () => {
   for (let id = 100; id < 130; id++) add(id, { description: 'First look.', things: ['x'], text: '' });
   for (const word of ['second', 'third']) for (let id = 100; id < 130; id++) w.save({ id, size: 100, mtime: 5000 }, 'big', { description: word + ' look', things: ['x'], text: '' });
   assert.deepEqual([find('first').length, find('second').length, find('third').length], [0, 0, 30]);
+});
+
+test('tags come from what a thing is, not from every word', () => {
+  for (const [things, about, want] of [
+    ['black cat, coffee table', 'A cat.', 'animal cat'], ['two dogs', 'x', 'animal dog'], ['hot dog, teddy bears', 'x', 'food toy'], ['toy car', 'x', 'toy'], ['red sedan', 'x', 'car vehicle'], ['truck', 'x', 'vehicle'],
+    ['media player, car door, bookshelf, phone case, computer mouse', 'x', ''], ['books, smartphones', 'x', 'book phone'], ['street', 'A street. · man with a black coat', 'human'], ['street', 'A street. · None', ''], ['street', 'A street. · No people visible', ''],
+    ['women', 'x', 'human'], ['runner, beach', 'x', 'human nature sea'], ['sign', 'A screenshot of the video game Minecraft.', 'game'], ['face', 'A cartoon face.', 'drawing'], ['loaves, cherries, knives', 'x', ''], [null, null, ''], ['', '', ''],
+  ]) assert.equal(foundIn(things, about).sort().join(' '), want, `${things} | ${about}`);
+});
+
+test('a removed tag stays away, also after reading again, and older readings get their tags', async () => {
+  const o = organizer(db), has = id => o.foundOf([id]).map(t => t.name), seeCat = id => w.save({ id, size: 100, mtime: 5000 }, 'big', { description: 'A cat.', things: ['cat', 'book'], text: '' });
+  add(200); add(201);
+  seeCat(200); seeCat(201);
+  assert.deepEqual(has(200), ['animal', 'book', 'cat']);
+  o.notFound([200], 'cat');
+  seeCat(200);
+  assert.deepEqual([has(200), has(201)], [['animal', 'book'], ['animal', 'book', 'cat']]);
+  const list = found => { const { where, values } = o.filter({ tags: [], colors: [], found }); return db.prepare(`SELECT id FROM media WHERE ${where} AND id>=200 ORDER BY id`).all(...values).map(r => r.id); };
+  assert.deepEqual([list(['cat']), list(['book']), list(['book', 'cat']), list(['dog'])], [[201], [200, 201], [201], []]);
+  assert.deepEqual(o.list().tags, [], 'the own tags stay apart');
+  db.exec('DELETE FROM found WHERE off=0; UPDATE seen SET tagged=NULL'); // as after an update of PoGm
+  await fillFound(db);
+  assert.deepEqual([has(200), has(201)], [['animal', 'book'], ['animal', 'book', 'cat']]);
+  w.save({ id: 201, size: 100, mtime: 5000 }, 'big', { description: 'A street.', things: ['street'], text: '' });
+  assert.deepEqual(has(201), [], 'the photo was edited and read again');
+  db.exec('DELETE FROM media WHERE id=200');
+  assert.equal(db.prepare('SELECT count(*) n FROM found WHERE media_id=200').get().n, 0);
 });

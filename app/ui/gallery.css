@@ -41,8 +41,8 @@ kbd { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .side h2::before, .stat h3::before, .drawer h2::before { content: var(--label-before); }
 .side > button, .side .row > button { width: 100%; }
 .side .head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
-.side #tags { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 10px; }
-.side #tags:empty { display: none; }
+.side :is(#tags, #found) { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 10px; }
+.side :is(#tags, #found):empty { display: none; }
 .side #colors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 5px 12px; }
 .tip { padding: 2px 12px; color: var(--muted); font-size: 12px; }
 .swatch { min-height: 0; height: 26px; padding: 0; background: var(--c); border: 1px solid #8887; border-radius: min(var(--radius), 8px); }
@@ -92,6 +92,7 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; display
 .chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip svg { width: 13px; height: 13px; }
 .dot { width: 13px; height: 13px; border-radius: 50%; border: 1px solid #8888; flex: none; }
+.chip.auto { background: none; border: 1px dashed var(--muted); }
 #chips { display: flex; flex-wrap: wrap; gap: 7px; padding: 12px 46px 4px var(--pad); }
 #chips .chip { background: var(--active); color: var(--active-ink); }
 
@@ -212,7 +213,7 @@ dd { margin-bottom: 13px; overflow-wrap: anywhere; font-family: var(--font-info,
   .side button, .side .cta { width: auto; margin: 0; flex: none; }
   .side .head { margin: 0; }
   #folders, #albums { display: flex; }
-  .side #tags, .side #colors { display: flex; flex-wrap: nowrap; padding: 0 6px; }
+  .side :is(#tags, #found, #colors) { display: flex; flex-wrap: nowrap; padding: 0 6px; }
   .side .swatch { width: 26px; }
   .tip { display: none; }
   #picked { left: 8px; right: 8px; transform: none; overflow-x: auto; }

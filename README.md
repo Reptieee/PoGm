@@ -40,6 +40,10 @@ Press "Read photos" in the sidebar. Qwen looks at every new photo, and at three 
 the people, the things and the readable words. Search then looks through that text, so searching needs no AI and is quick on any computer.
 Similar words count too: "human" finds a runner, "vehicle" finds a sedan. The list is in `app/server/words.js`.
 
+Reading also fills "Found by Qwen" in the sidebar: about 20 fixed tags such as #human, #cat, #car and #food. They are separate from your own tags.
+Qwen can be wrong. To remove one, open the photo, or select several, and press #. It stays removed, also if the photo is read again.
+The lists are in `app/server/found.js`. After a change there, raise `VERSION`, and PoGm makes the tags again without reading the photos.
+
 To add Qwen on Windows (2.8 GB), download these and give them these names:
 
 | Download | Save as |
@@ -139,6 +143,7 @@ Copy a file in `app/themes/`, change the name on its first line and its tokens, 
 | `app/server/organize.js` | Tags, collections and filters |
 | `app/server/qwen.js` | Starts Qwen and asks it about a picture |
 | `app/server/read-worker.js` | Goes through the unread pictures, in its own process |
+| `app/server/found.js` | Makes the tags of "Found by Qwen" from what Qwen saw |
 | `app/server/ask-worker.js` | Holds Qwen for "Ask Qwen", in its own process |
 | `app/server/words.js` | Saves and searches what Qwen saw |
 | `app/tools/places.js` | Makes `places.gz` from the files of geonames.org |

@@ -1,4 +1,5 @@
 import { transaction } from './db.js';
+import { found } from './found.js';
 
 /**
  * Searching for a word on the left also finds the words on the right, because Qwen may have picked one of those.
@@ -41,6 +42,7 @@ export function words(db) {
   const drop = db.prepare('DELETE FROM seen_text WHERE rowid=?'), put = db.prepare('INSERT INTO seen_text(rowid, body) VALUES(?, ?)');
   // The search index reports internal row numbers that do not fit in a normal number, and Node would throw.
   drop.setReadBigInts(true); put.setReadBigInts(true);
+  const tag = found(db);
   const save = db.prepare(`INSERT OR REPLACE INTO seen(media_id, size, mtime, model, about, things, words, error) VALUES(:id, :size, :mtime, :model, :about, :things, :words, :error)`);
   return {
     /** better: also counts pictures that another model read. */
@@ -51,6 +53,7 @@ export function words(db) {
       const things = [...new Set((answer.things ?? []).map(t => t.toLowerCase().trim()).filter(Boolean))];
       const row = { id, size, mtime, model, about: [answer.description, ...(answer.people ?? [])].filter(Boolean).join(' · ') || null, things: things.join(', ') || null, words: answer.text?.trim().replace(/^\W*(empty|none|n\/a)\W*$/i, '') || null, error: answer.error ?? null };
       save.run(row);
+      tag(id, row.things, row.about);
       drop.run(id);
       if (!row.error) put.run(id, split([row.about, row.things, row.words, answer.people?.length && 'human'].filter(Boolean).join(' ')).join(' '));
     }),

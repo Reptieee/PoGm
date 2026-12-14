@@ -7,7 +7,7 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
 export class Viewer {
   index = 0; showInfo = false; rate = 1;
 
-  /** The app sets onTag(ids), onColor(hex), onTagClick(name) and onClose(). */
+  /** The app sets onTag(ids), onColor(hex), onTagClick(name), onFoundClick(name) and onClose(). */
   constructor(dialog, grid, onInfo) {
     Object.assign(this, { dialog, grid, onInfo });
     this.stage = dialog.querySelector('.stage');
@@ -127,6 +127,7 @@ export class Viewer {
     });
     this.info.replaceChildren(el('h2', { textContent: m.name }),
       el('div.tags', {}, ...m.tags.map(t => el('button.chip', { textContent: '#' + t, onclick: leave(() => this.onTagClick(t)) })),
+        ...m.found.map(t => el('button.chip.auto', { textContent: '#' + t, title: 'Found by Qwen', onclick: leave(() => this.onFoundClick(t)) })),
         el('button.chip', { title: 'Edit tags  #', onclick: () => this.onTag([id]) }, icon('gear'), 'Edit tags')),
       el('div.palette', {}, ...colors.slice(0, 10)), el('dl', {},
       ...Object.entries(rows).filter(([, value]) => value).flatMap(([k, value]) => [el('dt', { textContent: k }), el('dd', { textContent: value })])));

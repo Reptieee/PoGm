@@ -12,7 +12,7 @@ const settings = { rowHeight: 200, squares: false, sidebar: true, stats: true, s
 let saving;
 const save = () => { clearTimeout(saving); saving = setTimeout(() => api('settings', settings).catch(report), 400); };
 
-const NONE = { kind: 'all', folder: null, album: null, tags: [], colors: [], name: '', shows: '', place: '', shots: null };
+const NONE = { kind: 'all', folder: null, album: null, tags: [], found: [], colors: [], name: '', shows: '', place: '', shots: null };
 const filter = { ...NONE }, picked = new Set();
 let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice = '';
 const report = e => { notice = e.message; drawStatus(); };
@@ -32,12 +32,13 @@ const organizer = new Organizer({ palette, filter, report, ask, closeAsk: () => 
   // A changed tag or collection can change what belongs on screen. Wait for the viewer, so its photo stays put.
   async changed() {
     if (viewer.dialog.open) { stale = true; await viewer.refresh(); }
-    else if (filter.tags.length || filter.album) await load();
+    else if (filter.tags.length || filter.found.length || filter.album) await load();
   },
 });
 viewer.onTag = ids => organizer.tagMenu(ids);
 viewer.onColor = hex => organizer.apply({ ...NONE, colors: [hex] });
 viewer.onTagClick = name => organizer.apply({ ...NONE, tags: [name] });
+viewer.onFoundClick = name => organizer.apply({ ...NONE, found: [name] });
 viewer.onClose = () => { if (stale) { stale = false; organizer.changed().catch(report); } };
 
 // --- library ---
@@ -46,6 +47,7 @@ function query(filter) {
   const q = new URLSearchParams();
   for (const key of ['folder', 'album', 'name', 'shows', 'place']) if (filter[key]) q.set(key, filter[key]);
   for (const t of filter.tags) q.append('tag', t);
+  for (const t of filter.found) q.append('found', t);
   for (const c of filter.colors) q.append('color', c);
   return 'library?' + q;
 }
@@ -76,7 +78,7 @@ function show() {
   const want = { photo: 0, video: 1 }[filter.kind], view = [];
   const open = v => !filter.shots || (lib.shot[v] && (filter.shots === 'all' || monthOf(lib.taken[v]) === filter.shots)); // shots: a month, or 'all'
   for (let i = 0; i < lib.id.length; i++) if ((want === undefined || lib.video[i] === want) && open(i)) view.push(i);
-  const plain = !(filter.shots || filter.album || filter.tags.length || filter.colors.length || filter.name || filter.shows || filter.place);
+  const plain = !(filter.shots || filter.album || filter.tags.length || filter.found.length || filter.colors.length || filter.name || filter.shows || filter.place);
   const back = show.shots && !filter.shots;
   show.shots = filter.shots;
   grid.setItems(lib, ...(plain ? stackShots(view) : [view]));
@@ -123,6 +125,7 @@ function filters() {
     ...(folder ? [[folder.name, () => organizer.apply({ folder: null })]] : []),
     ...(album ? [[organizer.albumPath(album), () => organizer.apply({ album: null })]] : []),
     ...filter.tags.map(t => ['#' + t, () => organizer.toggle('tags', t)]),
+    ...filter.found.map(t => [`#${t} (Qwen)`, () => organizer.toggle('found', t)]),
     ...filter.colors.map(c => [colorName(c), () => organizer.toggle('colors', c), c]),
   ];
 }
@@ -185,8 +188,10 @@ async function poll() {
     status = await api('status');
     if (notice && !status.scan?.error) notice = '';
     if (JSON.stringify(was.folders) !== JSON.stringify(status.folders)) { drawFolders(); if (lib) show(); }
-    if (status.reader?.running) wait = 1000;
-    else if (was.reader?.running && filter.shows) await load();
+    if (status.reader?.running) {
+      wait = 1000;
+      if (Date.now() > (poll.tags ?? 0)) { poll.tags = Date.now() + 15_000; await organizer.refresh(); } // new tags appear while Qwen reads
+    } else if (was.reader?.running) { await organizer.refresh(); if (filter.shows || filter.found.length) await load(); }
     if (status.scan?.running) {
       wait = 1000;
       // Show new photos while scanning, but spend little time on it in a large library.
