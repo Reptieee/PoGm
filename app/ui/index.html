@@ -102,6 +102,8 @@
   <label><input type="checkbox" data-show="status"> Status bar</label>
   <h2>Reading photos</h2>
   <label>Qwen <select id="reader"><option value="auto">Automatic</option><option value="best">Best, slower</option><option value="fast">Fast, for weak computers</option></select></label>
+  <h2>This copy of PoGm</h2>
+  <button data-run="erase">Reset PoGm</button>
 </aside>
 
 <dialog id="palette" aria-label="Search">
@@ -115,6 +117,13 @@
   <div class="list"></div>
   <p class="error" role="alert"></p>
   <footer><button data-close>Cancel</button><button class="cta" id="pick">Scan this folder</button></footer>
+</dialog>
+
+<dialog id="fresh" aria-labelledby="fresh-title">
+  <h2 id="fresh-title"></h2>
+  <p></p>
+  <p class="error" role="alert"></p>
+  <footer></footer>
 </dialog>
 
 <dialog id="viewer" aria-label="Viewer">

@@ -1,18 +1,18 @@
 import { fork, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createReadStream, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createReadStream, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { pipeline } from 'node:stream';
 import { colorTest, readPalette } from './color.js';
-import { openDb } from './db.js';
+import { emptyDb, openDb } from './db.js';
 import { needsPreview, preview, transcode } from './media.js';
 import { organizer, tagName } from './organize.js';
 import { APP_ROOT, fillColors } from './scan.js';
 import { BEST, models } from './qwen.js';
-import { drives } from './volume.js';
+import { drives, volumeOf } from './volume.js';
 import { words } from './words.js';
 
 const UI = join(APP_ROOT, 'app/ui'), THEMES = join(APP_ROOT, 'app/themes');
@@ -63,6 +63,14 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   }
 
   const readSettings = () => { try { return JSON.parse(readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
+
+  // The library remembers its drive. On another one it is a copy, and the user may not want to hand over their library.
+  let place = null;
+  try { place = volumeOf(dataDir).key; } catch {} // a strange drive: then never ask
+  const kind = place?.split(':')[0], home = place && db.prepare('SELECT key FROM home WHERE kind=?').get(kind)?.key;
+  const settle = () => { if (place) db.prepare('INSERT OR REPLACE INTO home(kind, key) VALUES(?, ?)').run(kind, place); };
+  let copied = !!home && home !== place && !!db.prepare('SELECT 1 FROM folder UNION SELECT 1 FROM tag UNION SELECT 1 FROM album').get();
+  if (!copied && home !== place) settle();
 
   let seen = { at: 0, list: [] };
   async function connected(fresh) {
@@ -162,7 +170,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       }
       const scan = job && { folder: job.folder, counts: job.counts, error: job.error, running: job.running, stopped: !!job.stopped };
       const { child, ...progress } = reader ?? {};
-      send(res, 200, { folders, scan, reader: canRead ? { ...progress, left: unread() } : null });
+      send(res, 200, { copied, folders, scan, reader: canRead ? { ...progress, left: unread() } : null });
     },
 
     'GET /api/media': async (req, res, url) => {
@@ -284,6 +292,15 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     },
     'POST /api/read/stop': async (req, res) => {
       if (reader?.running) { reader.stopped = true; reader.child.disconnect(); }
+      send(res, 200, {});
+    },
+    'POST /api/keep': async (req, res) => { settle(); copied = false; send(res, 200, {}); },
+    'POST /api/reset': async (req, res) => {
+      if (job?.running || reader?.running) throw new HttpError(409, 'PoGm is still busy with your photos. Stop that first, then try again.');
+      emptyDb(db);
+      rmSync(settingsFile, { force: true });
+      settle();
+      copied = false; job = reader = null; left.at = 0;
       send(res, 200, {});
     },
     'POST /api/quit': async (req, res) => { res.on('finish', onQuit); send(res, 200, {}); },

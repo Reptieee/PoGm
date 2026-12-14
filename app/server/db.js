@@ -22,6 +22,9 @@ export function openDb(dir) {
     CREATE TABLE IF NOT EXISTS library(uid TEXT NOT NULL);
     INSERT INTO library SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM library);
 
+    -- The drive this library belongs to. On another one it is a copy. One drive has a different key on macOS, so one row for each kind.
+    CREATE TABLE IF NOT EXISTS home(kind TEXT PRIMARY KEY, key TEXT NOT NULL) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS volume(
       id INTEGER PRIMARY KEY,
       mount TEXT                          -- where it was last seen, for example D:\\
@@ -121,6 +124,18 @@ export function openDb(dir) {
       COMMIT;`);
   }
   return db;
+}
+
+/** Makes the library as empty as a new one, so nothing of the old one can be read from the files. */
+export function emptyDb(db) {
+  transaction(db, () => {
+    db.exec('PRAGMA defer_foreign_keys=ON'); // any order will do, because everything goes
+    const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'seen_text%' AND name<>'library'`).all();
+    for (const { name } of tables) db.exec(`DELETE FROM main.${name}`);
+    db.exec(`INSERT INTO seen_text(seen_text) VALUES('delete-all'); DELETE FROM sqlite_sequence;
+      DELETE FROM thumbs.thumb; UPDATE library SET uid=lower(hex(randomblob(16))); UPDATE thumbs.owner SET uid=(SELECT uid FROM library)`);
+  });
+  db.exec('VACUUM main; VACUUM thumbs'); // deleted rows stay in the file until this
 }
 
 /** Runs fn in one transaction. */

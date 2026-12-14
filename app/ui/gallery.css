@@ -139,14 +139,15 @@ dialog::backdrop { background: #0006; }
 [role=option][aria-selected] kbd { color: inherit; }
 #commands p { padding: 14px 12px; color: var(--muted); }
 
-#picker { width: min(520px, 92vw); padding: 20px; }
-#picker h2 { font-size: 20px; }
+#picker, #fresh { width: min(520px, 92vw); padding: 20px; }
+#picker h2, #fresh h2 { font-size: 20px; }
+#fresh p:not(.error) { margin-top: 10px; line-height: 1.5; white-space: pre-line; }
 #picker .path { font: 12px var(--font-mono); color: var(--muted); margin: 6px 0 12px; overflow-wrap: anywhere; }
 #picker .list { height: 44vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-s); padding: 6px; }
 #picker .list button { width: 100%; }
 #picker .list p { padding: 10px; color: var(--muted); }
-#picker .error { color: var(--bad); min-height: 1.5em; margin: 8px 0; }
-#picker footer { display: flex; justify-content: flex-end; gap: 10px; }
+#picker .error, #fresh .error { color: var(--bad); min-height: 1.5em; margin: 8px 0; }
+#picker footer, #fresh footer { display: flex; justify-content: flex-end; gap: 10px; }
 
 /* Always dark: photos look best that way in every theme. */
 #viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; background: var(--viewer); color: #fff; }

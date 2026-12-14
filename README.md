@@ -30,6 +30,10 @@ This includes Qwen, and the Node and ffmpeg of this computer, so the stick also 
 `PoGm` folder, and refuses FAT32 drives and the Windows drive. Run it again to update the stick: your library in
 `PoGm\data` stays. To remove PoGm, delete the `PoGm` folder. macOS and Linux still need Node installed, and `npm install` run there.
 
+You can also copy the `PoGm` folder from one stick to another like any folder. Quit PoGm first. The library goes along, so PoGm asks at its first start
+on the new drive whether to keep it or to start empty. "Reset PoGm" at the bottom of the theme panel empties it at any time. Both delete the photo list,
+thumbnails, tags, collections, Qwen's texts and settings, never the photo files. To give away a copy that was never opened, delete its `data` folder.
+
 ## Reading photos with Qwen
 
 Press "Read photos" in the sidebar. Qwen looks at every new photo, and at three moments of every video, and saves a short description,

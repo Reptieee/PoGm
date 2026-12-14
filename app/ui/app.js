@@ -246,6 +246,34 @@ async function browse(path) {
 $('#pick').onclick = () => scan(chosen).then(() => picker.close(), e => { picker.querySelector('.error').textContent = e.message; });
 picker.querySelector('[data-close]').onclick = () => picker.close();
 
+// --- starting over ---
+
+const askBox = $('#fresh');
+/** buttons: [label, run]. The first one is the safe choice and gets the focus. */
+function ask(title, text, ...buttons) {
+  $('#fresh-title').textContent = title;
+  askBox.querySelector('p').textContent = text;
+  const error = askBox.querySelector('.error');
+  error.textContent = '';
+  askBox.querySelector('footer').replaceChildren(...buttons.map(([label, run], i) => el(i ? 'button' : 'button.cta', { textContent: label,
+    onclick: async () => { try { await run(); } catch (e) { error.textContent = e.message; } } })));
+  if (!askBox.open) askBox.showModal();
+  askBox.querySelector('footer button').focus();
+}
+function erase() {
+  const some = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  ask('Reset PoGm?', `This empties PoGm on this drive: the list of photos, ${some(organizer.tags.length, 'tag', 'tags')}, ${some(organizer.albums.length, 'collection', 'collections')}, what Qwen read, and your settings. You cannot undo this.
+
+Your photo and video files are not deleted.`,
+    ['Cancel', () => askBox.close()],
+    ['Delete and start empty', async () => { clearTimeout(saving); await api('reset', {}); location.reload(); }]);
+}
+const askCopied = () => ask('This is a copy of PoGm', `It came with the library of another drive: its photo list, tags, collections and settings.
+
+Keep it if this copy is for you. Start empty if it is for someone else. The PoGm you copied from does not change.`,
+  ['Keep the library', async () => { await api('keep', {}); askBox.close(); }],
+  ['Start empty', erase]);
+
 // --- buttons and keys ---
 
 const actions = {
@@ -260,6 +288,7 @@ const actions = {
   unpick,
   customize: () => { const d = $('#customize'); d.hidden = !d.hidden; if (!d.hidden) d.querySelector('[aria-checked=true]').focus(); },
   reset: () => themes.reset(),
+  erase,
   add: () => { picker.showModal(); browse(''); },
   stop: () => api('scan/stop', {}).then(poll).catch(report),
   read: () => { notice = ''; return api('read', {}).then(poll).catch(report); },
@@ -283,8 +312,8 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!picker.open && !$('#viewer').open) palette.dialog.open ? palette.dialog.close() : palette.open(search); return; }
-  if (palette.dialog.open || picker.open || e.target.matches('input, select')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!picker.open && !askBox.open && !$('#viewer').open) palette.dialog.open ? palette.dialog.close() : palette.open(search); return; }
+  if (palette.dialog.open || picker.open || askBox.open || e.target.matches('input, select')) return;
   const viewing = $('#viewer').open;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !viewing) { e.preventDefault(); return pickAll(); }
   if (e.key === '#') { e.preventDefault(); organizer.tagMenu(viewing ? [grid.id(viewer.index)] : target()); return; } // some keyboards need Alt for #
@@ -312,3 +341,4 @@ document.addEventListener('keydown', e => {
 await organizer.refresh().catch(report);
 await load().catch(report);
 await poll();
+if (status.copied) askCopied();

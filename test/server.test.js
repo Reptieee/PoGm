@@ -199,3 +199,50 @@ test('every theme sets the same tokens and keeps text readable', () => {
     }
   }
 });
+
+/** Runs fn against another library, then goes back to the shared one. */
+async function withServer(dir, fn) {
+  const back = [origin, cookie], other = await startServer({ dataDir: dir });
+  try {
+    origin = new URL(other.url).origin;
+    cookie = (await raw(new URL(other.url).search.replace(/^/, '/'))).headers['set-cookie'][0].split(';')[0];
+    await fn();
+  } finally { await other.close(); [origin, cookie] = back; }
+}
+
+test('reset leaves nothing of the old library in the files, and keeps the photos', async () => {
+  const dir = join(tmp, 'reset'), files = () => ['library.db', 'thumbs.db'].map(f => readFileSync(join(dir, f)));
+  await withServer(dir, async () => {
+    await scan(pics);
+    const { id } = await json('/api/library');
+    await post('/api/tags', { ids: id, add: ['verysecrettag'] });
+    await post('/api/album', { name: 'VerySecretAlbum' });
+    await post('/api/settings', { theme: 'rainy' });
+    assert.ok(files()[0].includes('verysecrettag') && files()[1].includes('WEBP'));
+    assert.equal((await post('/api/reset', {}, { origin: 'http://evil.example' })).status, 403);
+    assert.equal((await post('/api/reset', {})).status, 200);
+    assert.deepEqual([(await json('/api/library')).id, await json('/api/organize'), await json('/api/settings')], [[], { tags: [], albums: [] }, {}]);
+    assert.deepEqual((await json('/api/status')).folders, []);
+    for (const secret of ['verysecrettag', 'VerySecretAlbum', 'scan.tiff', 'pics/']) assert.ok(!files()[0].includes(secret), secret);
+    assert.ok(!files()[1].includes('WEBP'));
+    assert.ok(readFileSync(join(pics, 'sub/scan.tiff')).length > 0);
+    await scan(pics); // and it works again
+    assert.equal((await json('/api/library')).id.length, id.length);
+  });
+});
+
+test('a library that was copied to another drive asks once what to do', async () => {
+  const dir = join(tmp, 'copied'), copied = async () => (await json('/api/status')).copied;
+  const move = () => { const db = openDb(dir); db.exec(`UPDATE home SET key='another drive'`); db.close(); };
+  await withServer(dir, async () => assert.equal(await copied(), false, 'new'));
+  move();
+  await withServer(dir, async () => { assert.equal(await copied(), false, 'nothing in it, so nothing to ask'); await scan(pics); });
+  await withServer(dir, async () => assert.equal(await copied(), false, 'same drive'));
+  move();
+  await withServer(dir, async () => { assert.equal(await copied(), true); });
+  await withServer(dir, async () => { assert.equal(await copied(), true, 'no answer yet'); await post('/api/keep', {}); });
+  await withServer(dir, async () => { assert.equal(await copied(), false); assert.ok((await json('/api/library')).id.length); });
+  move();
+  await withServer(dir, async () => { await post('/api/reset', {}); });
+  await withServer(dir, async () => { assert.equal(await copied(), false); assert.equal((await json('/api/library')).id.length, 0); });
+});
