@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -124,7 +124,7 @@ test('leaves ordinary folders alone', async () => {
   const root = mkdtempSync(join(tmp, 'p-')), db = openDb(mkdtempSync(join(tmp, 'd-')));
   open.push(db);
   await photo(join(root, 'set/a.png'), 'a');
-  copyFileSync(join(root, 'set/a.png'), join(root, 'set/b.png'));
+  await photo(join(root, 'set/b.png'), 'b');
   json(join(root, 'set/a.json'), { title: 'Labels', photoTakenTime: 'soon' });
   json(join(root, 'set/info.json'), { title: 'My data' });
   writeFileSync(join(root, 'set/b.json'), '{ broken');

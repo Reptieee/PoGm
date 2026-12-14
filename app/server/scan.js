@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { palette } from './color.js';
+import { hideCopies } from './copies.js';
 import { openDb, transaction } from './db.js';
 import { readGoogle } from './google.js';
 import { fallbackTaken, isScreenshot, kindOf, readMedia, ToolMissing } from './media.js';
@@ -161,6 +162,7 @@ export async function scan(db, folder, onProgress = () => {}) {
   counts.missing = lost.length;
 
   Object.assign(counts, await readGoogle(db, vol, volume.mount, jsons));
+  counts.copies = await hideCopies(db, vol);
 
   await fillColors(db, () => onProgress(counts));
   return counts;

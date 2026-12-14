@@ -95,7 +95,8 @@ test('tags and collections follow a moved or renamed file, not a copy', async ()
   assert.equal(id('renamed.jpg'), before);
   assert.deepEqual(tags('renamed.jpg'), ['keep']);
   assert.deepEqual(find({ album }), ['renamed.jpg']);
-  assert.deepEqual([tags('copy.jpg'), tags('b.jpg')], [[], ['other']]);
+  assert.equal(db.prepare('SELECT count(*) n FROM media_tag WHERE media_id=?').get(id('copy.jpg')).n, 0);
+  assert.deepEqual(tags('b.jpg'), ['other']);
   const whole = await scan(db, pics);
   assert.deepEqual([whole.missing, whole.moved, whole.unchanged], [0, 0, 4]);
 });

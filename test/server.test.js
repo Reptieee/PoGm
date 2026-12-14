@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { openDb } from '../app/server/db.js';
 import { models } from '../app/server/qwen.js';
 import { startServer, themes } from '../app/server/server.js';
+import { volumeOf } from '../app/server/volume.js';
 
 const tmp = mkdtempSync(join(tmpdir(), 'gallery-server-')), pics = join(tmp, 'pics'), dataDir = join(tmp, 'data');
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -129,7 +130,7 @@ test('a stopped scan can be continued', async () => {
   const many = join(tmp, 'many');
   mkdirSync(many);
   const img = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: 'red' } }).jpeg().toBuffer();
-  for (let i = 0; i < 150; i++) writeFileSync(join(many, i + '.jpg'), img);
+  for (let i = 0; i < 150; i++) writeFileSync(join(many, i + '.jpg'), Buffer.concat([img, Buffer.alloc(i)])); // another size, so no copies
   await post('/api/scan', { folder: many });
   assert.equal((await post('/api/scan', { folder: many })).status, 409, 'one scan at a time');
   await post('/api/scan/stop', {});
@@ -269,6 +270,40 @@ test('a library that was copied to another drive asks once what to do', async ()
   await withServer(dir, async () => { assert.equal(await copied(), false); assert.equal((await json('/api/library')).id.length, 0); });
 });
 
+test('a library that moved here with its photos switches to them, once the user says so', async () => {
+  const dir = join(tmp, 'moved'), old = volumeOf(tmp).key.split(':')[0] + ':old stick';
+  await withServer(dir, async () => { await scan(pics); await post('/api/tags', { ids: (await json('/api/library')).id, add: ['mine'] }); assert.equal((await json('/api/status')).moved, false); });
+  const db = openDb(dir); db.prepare('UPDATE home SET key=?').run(old); db.prepare('UPDATE volume_key SET key=?').run(old); db.close();
+  await withServer(dir, async () => {
+    const before = (await json('/api/library')).id, s = await json('/api/status');
+    assert.deepEqual([s.copied, s.moved, s.folders[0].online], [true, true, false]);
+    assert.equal((await post('/api/moved', {}, { origin: 'http://evil.example' })).status, 403);
+    assert.equal((await post('/api/moved', {})).status, 200);
+    const after = await json('/api/status');
+    assert.deepEqual([after.copied, after.moved, after.folders[0].online], [false, false, true]);
+    assert.deepEqual([(await scan(pics)).counts.indexed, (await json('/api/library?tag=mine')).id], [0, before]);
+  });
+});
+
+test('duplicates are counted, shown, and deleted only as asked', async () => {
+  const dir = join(tmp, 'twice'), mine = join(dir, 'pics'), img = await sharp({ create: { width: 90, height: 70, channels: 3, background: 'olive' } }).png().toBuffer();
+  mkdirSync(mine, { recursive: true });
+  for (const n of ['a', 'b', 'c']) writeFileSync(join(mine, n + '.png'), img);
+  await withServer(join(dir, 'data'), async () => {
+    await scan(mine);
+    assert.deepEqual((await json('/api/status')).copies, { files: 2, bytes: 2 * img.length });
+    const shown = (await json('/api/library')).id, copies = (await json('/api/library?copies=1')).id;
+    assert.deepEqual([shown.length, copies.length], [1, 2]);
+    assert.match((await json('/api/media?id=' + copies[0])).copyOf, /[abc]\.png$/);
+    assert.equal((await post('/api/copies/delete', { all: true }, { origin: 'http://evil.example' })).status, 403);
+    for (const body of [{}, { all: 'yes' }, { ids: ['1'] }]) assert.equal((await post('/api/copies/delete', body)).status, 400);
+    assert.equal(JSON.parse((await post('/api/copies/delete', { ids: shown })).body).files, 0, 'never the one that stays');
+    assert.equal(JSON.parse((await post('/api/copies/delete', { ids: [copies[0]] })).body).files, 1);
+    assert.equal(JSON.parse((await post('/api/copies/delete', { all: true })).body).files, 1);
+    assert.deepEqual([(await json('/api/status')).copies.files, (await json('/api/library')).id, readdirSync(mine).length], [0, shown, 1]);
+  });
+});
+
 test('deleting asks first, and refuses other sites and bad input', async () => {
   const dir = join(tmp, 'delete'), mine = join(dir, 'pics'), file = join(mine, 'x.png');
   mkdirSync(mine, { recursive: true });
@@ -295,6 +330,6 @@ test('asking Qwen and moving collections refuse bad input', async () => {
 test('Qwen turns a sentence into a request, and changes nothing itself', { skip: !models().length && 'Qwen not installed', timeout: 200_000 }, async () => {
   const before = (await json('/api/library')).id;
   const r = await post('/api/ask', { text: 'delete all screenshots from march 2022' });
-  assert.deepEqual([r.status, JSON.parse(r.body)], [200, { action: 'delete', kind: 'screenshots', month: 3, year: 2022, place: '', showing: '', name: '' }]);
+  assert.deepEqual([r.status, JSON.parse(r.body)], [200, { action: 'delete', kind: 'screenshots', month: 3, year: 2022, place: '', showing: '', name: '', selected: false }]);
   assert.deepEqual((await json('/api/library')).id, before);
 });

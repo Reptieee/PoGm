@@ -40,11 +40,11 @@ const ORDER = {
   properties: { action: { enum: ACTIONS }, kind: { enum: KINDS }, month: { type: 'integer', minimum: 0, maximum: 12 }, year: { type: 'integer', minimum: 0, maximum: 2100 }, place: text(60), showing: text(80), name: text(60) },
 };
 const RULES = `You turn a request to a photo gallery into JSON. You never do anything yourself.
-"action": jump = scroll or go to a date. select = mark photos. delete = delete, remove or erase photos. tag = put a hashtag on photos. collect = put or move photos into a collection, album or folder. search = show, find or open photos. unknown = anything else, such as a question, a greeting, or changing a setting.
+"action": jump = scroll or go to a date. select = mark photos. delete = delete, remove or erase photos. tag = put a hashtag, tag, label or mark on photos. collect = put or move photos into a collection, album or folder. search = show, find or open photos. unknown = anything else, such as a question, a greeting, or changing a setting.
 "kind": screenshots, videos or photos if the request says so. "all" for pictures, images, everything.
 "month": 1 to 12, or 0 if no month is named. "year": four digits, or 0 if no year is named. Never guess one.
 "place": the country, state or city, else "".
-"showing": what must be visible in the photos, such as "dog" or "red car", else "". Never a date, a place, or the words photo, image and screenshot.
+"showing": what must be visible in the photos, such as "dog" or "red car", else "". Fill it in for tag and collect too: it says which photos get the tag. Never a date, a place, or the words photo, image and screenshot.
 "name": the hashtag or the collection, only for tag and collect, else "".`;
 const order = (action, kind, month, year, place = '', showing = '', name = '') => JSON.stringify({ action, kind, month, year, place, showing, name });
 const EXAMPLES = [
@@ -53,13 +53,31 @@ const EXAMPLES = [
   ['put the videos of may 2019 into Holiday', order('collect', 'videos', 5, 2019, '', '', 'Holiday')], ['tag photos with a boat as sailing', order('tag', 'photos', 0, 0, '', 'boat', 'sailing')],
   ['delete the pictures of horses', order('delete', 'all', 0, 0, '', 'horse')], ['put all images of flowers in an album named Garden', order('collect', 'all', 0, 0, '', 'flower', 'Garden')],
   ['select all from 2018', order('select', 'all', 0, 2018)], ['open the screenshots from november 2017', order('search', 'screenshots', 11, 2017)],
+  ['mark all images with a person playing piano with a new tag called concert', order('tag', 'all', 0, 0, '', 'person playing piano', 'concert')], ['add #farm to every picture that has a horse in it', order('tag', 'all', 0, 0, '', 'horse', 'farm')],
+  ['make a new tag called reading and put it on all images of newspapers', order('tag', 'all', 0, 0, '', 'newspaper', 'reading')], ['tag every picture from 2016 as old', order('tag', 'all', 0, 2016, '', '', 'old')],
   ['what is the weather', order('unknown', 'all', 0, 0)],
 ].flatMap(([ask, answer]) => [{ role: 'user', content: ask }, { role: 'assistant', content: answer }]);
 
 const MONTHS = Array.from({ length: 12 }, (_, m) => ['en', 'cs', 'he', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru', 'uk'].flatMap(language => [{ month: 'long' }, { month: 'long', day: 'numeric' }, { month: 'short' }].map(form => // some languages spell a month differently in a date
   new Intl.DateTimeFormat(language, { ...form, timeZone: 'UTC' }).formatToParts(Date.UTC(2020, m)).find(p => p.type === 'month').value.toLowerCase().replace('.', ''))).filter(n => n.length > 2));
-/** Small models invent dates. Keeps a month and a year only if the user wrote them, and works out "last month", which Qwen cannot know. */
+const PLAIN = new Set(`a an the and or of in on at to into from for with as by about like it its them they their there that this these those which who where when what is are was were be been has have had do does
+  i me my mine we our you your please can could would should will want need let lets just only also now all any every each everything everyone anything some specific certain following whole entire other
+  photo photos photograph photographs picture pictures pic pics image images video videos clip clips movie movies screenshot screenshots screen shot shots file files thing things one ones item items gallery library
+  tag tags tagged tagging hashtag hashtags label labels mark marks put add adds give gives set create make new called call named name names album albums collection collections folder folders move collect group
+  select selected selection choose pick highlighted ticked checked delete remove erase trash get rid show shows showing shown find search open display see view look contain contains containing include includes including
+  taken made month year last qwen hey hi`.split(/\s+/));
+/** Small models sometimes forget what must be in the photos, and "tag my cat" becomes "tag everything". These are the words that nothing else in the order explains. */
+function forgotten(order, text) {
+  if (order.showing || ['jump', 'unknown'].includes(order.action)) return order.showing;
+  const split = t => t.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [], words = split(text), place = split(order.place);
+  if (place.length && !place.some(p => words.includes(p))) return ''; // "the States" became "United States"
+  for (const n of split(order.name).reverse()) { const at = words.lastIndexOf(n); if (at >= 0) words.splice(at, 1); } // once: "tag cats as cats"
+  return words.filter(w => w.length > 1 && !PLAIN.has(w) && !place.includes(w) && !MONTHS.some(names => names.includes(w))).join(' ').slice(0, 80);
+}
+/** Keeps a month and a year only if the user wrote them, because small models invent dates, and works out "last month", which Qwen cannot know. */
 export function onlyWritten(order, request, now = new Date()) {
+  if (order.action === 'tag') order = { ...order, name: /#([\p{L}\p{M}\p{N}_-]+)/u.exec(request)?.[1] ?? (order.name || /\b(?:as|called|named) ([\p{L}\p{M}\p{N}_-]+)\W*$/iu.exec(request)?.[1] || '') };
+  order = { ...order, showing: forgotten(order, request), selected: /\b(selected|selection|highlighted|ticked)\b/i.test(request) };
   const text = request.toLowerCase(), words = text.match(/[\p{L}\p{M}]+/gu) ?? [], numbers = (text.match(/\d+/g) ?? []).map(Number);
   const [, which, unit] = /\b(this|last) (month|year)\b/.exec(text) ?? [];
   if (unit) {
@@ -100,7 +118,7 @@ export async function startQwen(model, { gpu, blind = false }) {
   }
   return {
     stop, ended,
-    /** What the user wants, as { action, kind, month, year, place, showing, name }. The page shows it, and the user decides. */
+    /** What the user wants, as { action, kind, month, year, place, showing, name, selected }. The page shows it, and the user decides. */
     order: async request => onlyWritten(await chat([{ role: 'system', content: RULES }, ...EXAMPLES, { role: 'user', content: request }], 'order', ORDER, { max_tokens: 200 }), request),
     /** pictures: JPEG buffers of one photo, or a few moments of one video. */
     look: pictures => chat([{ role: 'user', content: [...pictures.map(p => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + p.toString('base64') } })),

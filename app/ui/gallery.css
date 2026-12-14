@@ -11,13 +11,17 @@ body {
   background: var(--bg); color: var(--text); font: 400 14px/1.45 var(--font); overflow: hidden;
 }
 body.no-side { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
-body.no-side .side { display: none; }
+body.no-side :is(.side, #side-thumb) { display: none; }
 h1, h2, h3, p, dl, dd { margin: 0; }
 h1, h2, .month, .stat strong { font-family: var(--font-head, var(--font)); font-weight: var(--head-weight); letter-spacing: var(--head-spacing); }
 button, input { font: inherit; color: inherit; }
 button { display: inline-flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius-s); background: none; text-align: left; cursor: pointer; transition: background-color .12s, color .12s; }
 button:hover:not(:disabled) { background: var(--hover); }
 button:disabled { opacity: .4; cursor: default; }
+/* At work: three quarters of a circle, turning. */
+button.busy:disabled { opacity: 1; cursor: progress; }
+button.busy::before, .status[data-state=loading] .prompt { content: ""; flex: none; width: 15px; height: 15px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; background: none; animation: turn .9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #scroller:focus, #scroller:focus-visible { outline: none; }
 svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -35,11 +39,20 @@ kbd { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .search { width: min(380px, 45vw); background: var(--field); border: var(--field-border); color: var(--muted); }
 .search span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.side { grid-area: side; padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
+.side { grid-area: side; padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; overflow: hidden auto; scrollbar-width: none; }
+.side::-webkit-scrollbar { display: none; }
+.side > * { flex-shrink: 0; }
+/* Its scroll bar, see slimbar.js. The invisible edge makes it easier to grab. */
+#side-thumb { grid-area: side; justify-self: end; align-self: start; z-index: 1; width: 12px; border: 4px solid transparent; border-radius: 99px; background: var(--muted); background-clip: padding-box; opacity: .5; touch-action: none; }
+#side-thumb:hover, #side-thumb:active { opacity: .9; }
+/* All other lists. */
+:root { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
+* { scrollbar-width: inherit; }
 .side h2, .drawer h2 { font: 600 12px var(--font-label, var(--font)); letter-spacing: var(--label-spacing); text-transform: var(--case); color: var(--label); padding: 4px 12px; }
 .side h2 ~ h2, .side .head ~ h2 { margin-top: 18px; }
 .side h2::before, .stat h3::before, .drawer h2::before { content: var(--label-before); }
 .side > button, .side .row > button { width: 100%; }
+.side .row > button:not(.icon) { min-width: 0; }
 .side .head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
 .side :is(#tags, #found) { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 10px; }
 .side :is(#tags, #found):empty { display: none; }
@@ -54,6 +67,9 @@ kbd { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .side [aria-pressed=true] output { color: inherit; }
 .side .cta { margin-top: 10px; }
 .side .cta span { flex: none; }
+#copies { position: relative; }
+#copies i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.warning { color: var(--danger, var(--bad)); background: var(--danger-field, none); border-color: currentColor; }
 .row { display: flex; gap: 2px; }
 .side .fold { width: 22px; margin-right: -4px; }
 .fold svg { width: 14px; height: 14px; transition: transform .12s; }
@@ -127,6 +143,7 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; display
 .status button { min-height: 22px; padding: 0 10px; border-color: currentColor; }
 #s-state { overflow: hidden; text-overflow: ellipsis; }
 .prompt { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; margin-right: -6px; }
+.status[data-state=loading] .prompt { color: var(--warn); }
 .status[data-state=busy] .prompt { background: var(--warn); }
 .status[data-state=error] .prompt { background: var(--bad); }
 .status[data-state=error] #s-state { color: var(--status-bad, var(--bad)); }
@@ -156,7 +173,7 @@ dialog::backdrop { background: #0006; }
 [role=option][aria-selected] kbd { color: inherit; }
 #commands p { padding: 14px 12px; color: var(--muted); }
 
-#fresh .danger { background: var(--bad); color: var(--pop); }
+#fresh .danger, #fresh .danger:hover:not(:disabled) { background: var(--danger, var(--bad)); color: var(--danger-ink, var(--pop)); }
 #picker, #fresh, #helper { width: min(520px, 92vw); padding: 20px; }
 #picker h2, #fresh h2, #helper h2 { font-size: 20px; }
 #fresh p:not(.error) { margin-top: 10px; line-height: 1.5; white-space: pre-line; }
@@ -217,7 +234,9 @@ dd { margin-bottom: 13px; overflow-wrap: anywhere; font-family: var(--font-info,
   .side .swatch { width: 26px; }
   .tip { display: none; }
   #picked { left: 8px; right: 8px; transform: none; overflow-x: auto; }
-  .search span, .search kbd, #ask span, #s-date, #s-theme { display: none; }
+  #side-thumb { display: none; }
+  .bar { gap: 2px; padding: 9px 8px; }
+  .search span, .search kbd, #ask span, #copies span, #s-date, #s-theme { display: none; }
   .search { width: auto; }
   #stats { grid-template-columns: 1fr 1fr; }
   #viewer:has(#info:not([hidden])) { grid-template: minmax(0, 1fr) auto / 100%; }
@@ -225,4 +244,4 @@ dd { margin-bottom: 13px; overflow-wrap: anywhere; font-family: var(--font-info,
   #viewer:has(#info:not([hidden])) .stage { height: auto; }
   #info { width: auto; height: 42dvh; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } button.busy::before, .status .prompt { animation-duration: 4s !important; } }

@@ -4,6 +4,7 @@ import { Helper } from './helper.js';
 import { colorName, Organizer } from './organize.js';
 import { Palette } from './palette.js';
 import { placeName } from './places.js';
+import { slimBar } from './slimbar.js';
 import { Themes } from './theme.js';
 import { Viewer } from './viewer.js';
 
@@ -12,9 +13,9 @@ const settings = { rowHeight: 200, squares: false, sidebar: true, stats: true, s
 let saving;
 const save = () => { clearTimeout(saving); saving = setTimeout(() => api('settings', settings).catch(report), 400); };
 
-const NONE = { kind: 'all', folder: null, album: null, tags: [], found: [], colors: [], name: '', shows: '', place: '', shots: null };
+const NONE = { kind: 'all', folder: null, album: null, tags: [], found: [], colors: [], name: '', shows: '', place: '', shots: null, copies: false };
 const filter = { ...NONE }, picked = new Set();
-let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice = '';
+let lib, anchor = 0, stale = false, status = { folders: [], scan: null }, notice = '', news = ''; // a problem, and something that went well
 const report = e => { notice = e.message; drawStatus(); };
 
 const viewer = new Viewer($('#viewer'), null, on => { settings.info = on; save(); });
@@ -46,6 +47,7 @@ viewer.onClose = () => { if (stale) { stale = false; organizer.changed().catch(r
 function query(filter) {
   const q = new URLSearchParams();
   for (const key of ['folder', 'album', 'name', 'shows', 'place']) if (filter[key]) q.set(key, filter[key]);
+  if (filter.copies) q.set('copies', 1);
   for (const t of filter.tags) q.append('tag', t);
   for (const t of filter.found) q.append('found', t);
   for (const c of filter.colors) q.append('color', c);
@@ -78,7 +80,7 @@ function show() {
   const want = { photo: 0, video: 1 }[filter.kind], view = [];
   const open = v => !filter.shots || (lib.shot[v] && (filter.shots === 'all' || monthOf(lib.taken[v]) === filter.shots)); // shots: a month, or 'all'
   for (let i = 0; i < lib.id.length; i++) if ((want === undefined || lib.video[i] === want) && open(i)) view.push(i);
-  const plain = !(filter.shots || filter.album || filter.tags.length || filter.found.length || filter.colors.length || filter.name || filter.shows || filter.place);
+  const plain = !(filter.copies || filter.shots || filter.album || filter.tags.length || filter.found.length || filter.colors.length || filter.name || filter.shows || filter.place);
   const back = show.shots && !filter.shots;
   show.shots = filter.shots;
   grid.setItems(lib, ...(plain ? stackShots(view) : [view]));
@@ -118,6 +120,7 @@ function show() {
 function filters() {
   const folder = status.folders.find(f => f.id === filter.folder), album = organizer.album(filter.album);
   return [
+    ...(filter.copies ? [['Duplicates', () => organizer.apply({ copies: false })]] : []),
     ...(filter.shots ? [[filter.shots === 'all' ? 'Screenshots' : `Screenshots, ${monthName(filter.shots)}`, () => organizer.apply({ shots: null })]] : []),
     ...(filter.place ? [[placeName(filter.place), () => organizer.apply({ place: '' })]] : []),
     ...(filter.shows ? [[`Showing ${filter.shows}`, () => organizer.apply({ shows: '' })]] : []),
@@ -196,8 +199,9 @@ async function poll() {
       wait = 1000;
       // Show new photos while scanning, but spend little time on it in a large library.
       if (poll.seen !== status.scan.counts?.found && Date.now() > (poll.next ?? 0)) { poll.seen = status.scan.counts?.found; poll.next = Date.now() + Math.max(3000, 20 * await load()); }
-    } else if (was.scan?.running) await Promise.all([organizer.refresh(), load()]);
+    } else if (was.scan?.running || (was.copies && JSON.stringify(was.scan?.counts) !== JSON.stringify(status.scan?.counts))) await Promise.all([organizer.refresh(), load()]); // also a scan that another tab started
     drawStatus();
+    drawCopies();
   } catch (e) { report(e); }
   clearTimeout(poll.timer);
   poll.timer = setTimeout(poll, wait);
@@ -240,15 +244,17 @@ function drawStatus() {
     c.retryLater && `${n(c.retryLater)} skipped for now`, c.unreadable.length && `${n(c.unreadable.length)} folders could not be opened`].filter(Boolean).join(', ');
   const r = status.reader, read = $('#read');
   $('#ask').hidden = !r;
-  if (!s?.running && r?.running) text = r.total ? `Reading photos: ${n(r.done)} of ${n(r.total)}` : 'Starting Qwen. This can take a minute from a USB stick.';
+  if (!s?.running && r?.running) text = r.done ? `Reading photos: ${n(r.done)} of ${n(r.total)}` : 'Starting Qwen. This can take a minute from a USB stick.';
   else if (!s?.running && r?.error) text = r.error;
   else if (!s?.running && r?.finished) text = [`${n(r.done)} read`, r.failed && `${n(r.failed)} unreadable`, r.offline && `${n(r.offline)} skipped, not connected`].filter(Boolean).join(', ');
+  if (s?.running || r?.running) news = '';
+  text = news || text;
   read.hidden = !r || (!r.running && !r.left);
   read.dataset.run = r?.running ? 'stopRead' : 'read';
   read.querySelector('span').textContent = r?.running ? 'Stop reading' : `Read ${n(r?.left)} ${r?.left === 1 ? 'photo' : 'photos'}`;
   const state = $('#s-state');
   if (state.textContent !== (notice || text)) state.textContent = notice || text;
-  $('#status').dataset.state = notice || s?.error || (r?.error && !r.running) ? 'error' : s?.running || r?.running ? 'busy' : 'ok';
+  $('#status').dataset.state = notice || s?.error || (r?.error && !r.running) ? 'error' : !s?.running && r?.running && !r.done ? 'loading' : s?.running || r?.running ? 'busy' : 'ok';
   $('#s-stop').hidden = !s?.running;
 }
 
@@ -332,7 +338,7 @@ async function remove(ids, note = '', look) {
   const what = plan.files === 1 ? `"${plan.name}" (${bytes(plan.bytes)})` : `${many(plan.files, 'file', 'files')} (${bytes(plan.bytes)})`;
   ask(ids.length === 1 ? 'Delete this file for good?' : `Delete ${ids.length.toLocaleString()} photos and videos for good?`,
     (note && note + '\n\n') + (plan.files ? `${what} will be deleted from your drive, not moved to the Recycle Bin. You cannot undo this.` : 'This is already gone from the drive. PoGm will forget it.')
-      + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')} in other folders of your Google backup.` : '') + left,
+      + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')} in other folders.` : '') + left,
     ['Cancel', () => askBox.close()],
     ...(look ? [['Show them first', async () => { await look(); askBox.close(); helper.dialog.close(); }]] : []),
     ['Delete for good', async () => {
@@ -349,9 +355,65 @@ async function remove(ids, note = '', look) {
       if (done.failed) report(new Error(`${many(done.failed, 'file', 'files')} could not be deleted. They may be open in another program, or the drive is write-protected.`));
     }, true]);
 }
+// --- duplicates ---
+
+const files = n => `${n.toLocaleString()} ${n === 1 ? 'duplicate' : 'duplicates'}`;
+/** The button in the top bar, and the question, which comes by itself only when there are more than last time. */
+function drawCopies() {
+  const n = status.copies.files, button = $('#copies');
+  button.hidden = !n;
+  button.querySelector('span').textContent = files(n);
+  if (n < (settings.copiesSeen ?? 0)) change({ copiesSeen: n });
+  if (n > (settings.copiesSeen ?? 0) && !status.scan?.running && !status.copied && !status.moved && !document.querySelector('dialog[open]')) askCopies();
+}
+function askCopies() {
+  const { files: n, bytes: size } = status.copies;
+  if (!n) return;
+  change({ copiesSeen: n });
+  ask('Duplicate images found', `${n === 1 ? 'One file on your drive is an exact copy' : `${n.toLocaleString()} files on your drive are exact copies`} of other photos or videos. That takes up ${bytes(size)}.
+
+PoGm already shows each photo only once. "Delete" removes the extra files from the drive, and keeps one of each.`,
+    ['Later', () => askBox.close()],
+    ['Show', () => { askBox.close(); organizer.apply({ ...NONE, copies: true }); }],
+    ['Delete', () => removeCopies(), true]);
+}
+/** ids: only these, or all of them. */
+function removeCopies(ids) {
+  const n = ids?.length ?? status.copies.files;
+  if (!n) return;
+  ask(`Delete ${files(n)} for good?`, `One of each stays, with its tags and collections. PoGm first compares every file with the one that stays, so this can take a few minutes.
+
+The extra files are deleted from your drive, not moved to the Recycle Bin. You cannot undo this.`,
+    ['Cancel', () => askBox.close()],
+    ['Delete for good', async () => {
+      const buttons = [...askBox.querySelectorAll('button')], label = buttons.at(-1).textContent;
+      for (const b of buttons) b.disabled = true;
+      buttons.at(-1).classList.add('busy');
+      buttons.at(-1).textContent = 'Comparing and deleting';
+      if (viewer.dialog.open) viewer.dialog.close();
+      const done = await api('copies/delete', ids ? { ids } : { all: true }).finally(() => { for (const b of buttons) b.disabled = false; buttons.at(-1).classList.remove('busy'); buttons.at(-1).textContent = label; });
+      askBox.close();
+      unpick();
+      if (filter.copies && !ids) filter.copies = false;
+      await Promise.all([organizer.refresh(), load()]);
+      await poll();
+      const left = [done.kept && `${done.kept.toLocaleString()} kept, because they changed or are not exactly the same`, done.away && `${done.away.toLocaleString()} on a drive that is not connected`, done.failed && `${done.failed.toLocaleString()} could not be deleted`].filter(Boolean);
+      news = [`${files(done.files)} deleted, ${bytes(done.bytes)} free again`, ...left].join(', ');
+      drawStatus();
+    }, true]);
+}
+
+const askMoved = () => ask('Did you move your library here?', `PoGm found your photos on this drive too, at the same place as on the old one. It can use these from now on.
+
+Your tags, collections and what Qwen read stay. Nothing changes on the old drive.`,
+  ['Yes, use this drive', async () => { await api('moved', {}); askBox.close(); await Promise.all([organizer.refresh(), poll()]); await load(); }],
+  ['Not now', () => askBox.close()],
+  ...(status.copied ? [['Start empty', erase]] : []));
 const askCopied = () => ask('This is a copy of PoGm', `It came with the library of another drive: its photo list, tags, collections and settings.
 
-Keep it if this copy is for you. Start empty if it is for someone else. The PoGm you copied from does not change.`,
+Keep it if this copy is for you. Start empty if it is for someone else. The PoGm you copied from does not change.
+
+Moving to this drive? Copy your photos here too, into the same folders as before. PoGm finds them at its next start.`,
   ['Keep the library', async () => { await api('keep', {}); askBox.close(); }],
   ['Start empty', erase]);
 
@@ -370,6 +432,7 @@ const helper = new Helper($('#helper'), {
     await load();
     if (when) grid.goTo(when);
   },
+  picked: () => picked,
   pick(ids) { picked.clear(); for (const id of ids) picked.add(id); drawPicked(); },
   tag: (ids, name) => organizer.tag(ids, name),
   collect: (ids, id, name) => organizer.collect(ids, id, name),
@@ -381,12 +444,16 @@ const actions = {
   sidebar: () => change({ sidebar: !settings.sidebar }),
   palette: () => palette.open(search),
   ask: () => { if (status.reader) helper.open(); },
+  copies: askCopies,
   newAlbum: () => organizer.newAlbum(),
   clearFilters: () => organizer.apply(NONE),
   tag: () => organizer.tagMenu(target()),
   editTags: () => organizer.manageTags([...picked]),
   collect: () => organizer.addToAlbum(target()),
-  remove: () => remove(viewer.dialog.open ? [grid.id(viewer.index)] : target()).catch(report),
+  remove: () => {
+    const ids = viewer.dialog.open ? [grid.id(viewer.index)] : target();
+    if (filter.copies) removeCopies(ids); else remove(ids).catch(report); // among the duplicates, the photo itself stays
+  },
   uncollect: () => organizer.removeFromAlbum(target()),
   unpick,
   customize: () => { const d = $('#customize'); d.hidden = !d.hidden; if (!d.hidden) d.querySelector('[aria-checked=true]').focus(); },
@@ -445,5 +512,6 @@ document.addEventListener('keydown', e => {
 
 await organizer.refresh().catch(report);
 await load().catch(report);
+slimBar($('#side'), $('#side-thumb'));
 await poll();
-if (status.copied) askCopied();
+if (status.moved) askMoved(); else if (status.copied) askCopied();

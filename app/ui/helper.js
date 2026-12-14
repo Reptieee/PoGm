@@ -47,18 +47,18 @@ export class Helper {
     this.input.focus();
   }
 
-  #busy(on) { this.go.disabled = on; this.go.textContent = on ? 'Thinking...' : 'Ask'; }
+  #busy(on) { this.go.disabled = on; this.go.classList.toggle('busy', on); this.go.textContent = on ? 'Thinking' : 'Ask'; }
 
   async #ask(text) {
     if (!text || this.go.disabled) return;
     const turn = ++this.#turn;
     this.#busy(true);
-    this.note.textContent = '';
-    const slow = setTimeout(() => { this.note.textContent = 'Starting Qwen. The first time can take a minute from a USB stick.'; }, 3000);
+    this.note.textContent = 'Qwen is reading your question.';
+    const slow = setTimeout(() => { this.note.textContent = 'Qwen is starting. The first time can take a minute from a USB stick, after that it is quick.'; }, 3000);
     let answer = '';
     try {
       const order = await api('ask', { text });
-      if (turn === this.#turn) answer = await this.#suggest(order, () => turn === this.#turn);
+      if (turn === this.#turn) answer = await this.#suggest(order, text, () => turn === this.#turn);
     } catch (e) { answer = e.message; }
     clearTimeout(slow);
     if (turn !== this.#turn) return;
@@ -67,9 +67,11 @@ export class Helper {
   }
 
   /** Asks the user. Returns a text instead if there is nothing to agree to. open(): false once the user closed the window. */
-  async #suggest(order, open) {
-    const { app } = this, { action, kind, showing } = order;
+  async #suggest(order, text, open) {
+    const { app } = this, { action, kind, showing, selected } = order;
     if (action === 'unknown') return 'I can go to a month, search, and select, tag, collect or delete photos. Try one of the examples.';
+    const picked = selected && app.picked();
+    if (selected && !picked.size) return 'No photos are selected. Close this, select some with the round checks, then ask again.';
     const place = order.place && findPlaces(app.places(), order.place)[0]?.key;
     if (order.place && !place) return `I found no photos from "${order.place}".`;
     const lib = await app.find({ place, shows: showing });
@@ -78,9 +80,10 @@ export class Helper {
 
     const noun = n => ({ videos: 'video', photos: 'photo', screenshots: 'screenshot' }[kind] ?? 'photo or video').replace(/$/, n === 1 ? '' : 's').replace('photo or videos', n ? 'photos and videos' : 'photos or videos');
     const asked = [order.month && new Intl.DateTimeFormat('en', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2020, order.month - 1)), order.year || ''].filter(Boolean).join(' ');
-    const about = [showing && `showing "${showing}"`, asked && `from ${when?.label ?? asked}`, place && `in ${placeName(place)}`].filter(Boolean).join(' ');
-    const ids = when === undefined ? [] : matching(lib, kind, when), what = `${ids.length.toLocaleString()} ${noun(ids.length)} ${about}`.trim();
+    const about = [selected && 'that you selected', showing && `showing "${showing}"`, asked && `from ${when?.label ?? asked}`, place && `in ${placeName(place)}`].filter(Boolean).join(' ');
+    const ids = (when === undefined ? [] : matching(lib, kind, when)).filter(id => !selected || picked.has(id)), what = `${ids.length.toLocaleString()} ${noun(ids.length)} ${about}`.trim();
     if (action === 'jump' && !asked) return 'Which month should I go to?';
+    if (!about && kind === 'all' && ['tag', 'collect'].includes(action) && !/\b(all|every\w*|whole)\b/i.test(text)) return 'Which photos? Say what is in them, such as "tag photos with a cat as pets", or name a month or a place. You can also select some and write "tag the selected photos as pets".';
     if (!ids.length) return `I found no ${noun(0)} ${about}`.trim() + '.' + (showing && app.unread() ? ` Qwen has not read ${app.unread().toLocaleString()} of your photos yet.` : '');
     if (action === 'jump') return this.#agree(`Go to ${when.label}?`, `${what}.`, 'Go there', () => app.show({}, 'all', when));
 

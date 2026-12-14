@@ -13,6 +13,7 @@
   --field: #14132699; --field-border: 1px solid #a08fff33;
   --text: #eceaf7; --muted: #a6a1c7; --label: #a6a1c7;
   --ok: #7fe0b5; --warn: #f2c879; --bad: #ff8fa6;
+  --danger: #ff6a5e; --danger-ink: #200604; --danger-field: #0006;
   --label-before: ""; --label-spacing: 0; --case: none;
   --shadow: 0 8px 30px #0003; --glow: none; --panel-radius: var(--radius); --inset: 12px; --pad: 8px;
 }

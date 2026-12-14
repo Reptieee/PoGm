@@ -114,6 +114,7 @@ export class Viewer {
       Description: x.ImageDescription,
       Artist: x.Artist,
       Folder: m.folder,
+      'Copy of': m.copyOf,
       Drive: m.online ? 'Connected' : 'Not connected',
       Problem: m.error,
     };

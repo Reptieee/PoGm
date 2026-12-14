@@ -68,6 +68,7 @@ Press "Ask Qwen" next to the search bar, or Q, and write what you want, such as 
 "put the photos from Japan into Holiday" or "show me dogs". Qwen can go to a month, search, and select, tag, collect or delete photos.
 
 - Qwen only turns your sentence into a request. PoGm then says how many photos it means, and does nothing until you agree.
+- To tag photos that you picked yourself, select them and write "tag the selected photos as best".
 - It refuses to delete everything. Name a month, a place, or what is in the photos.
 - What is in a photo ("dogs") only works for photos that Qwen has read. Months, places and screenshots always work.
 - It closes by itself after five minutes, and does not run while Qwen reads photos. It understands English best.
@@ -80,10 +81,27 @@ Get your backup from [Google Takeout](https://takeout.google.com), unpack every 
 - uses Google's locations, so you can search for places,
 - makes a collection of each album, once. Albums with the same name, such as "Untitled", go into one collection that you can unfold,
   and show the day of their first photo instead. You can rename, move or delete them, and a later scan respects that,
-- shows a photo once if it is in a year folder and in albums. The other copies stay on the drive and are only hidden in PoGm.
+- shows a photo once if it is in a year folder and in albums, see below.
 
 It does not matter if Windows unpacked each ZIP into a folder of its own, or if you add a ZIP later: scan again.
 PoGm does not use Google's descriptions, faces and favorites. Photos in the Archive and Trash folders of the backup also show up.
+
+## Duplicates
+
+PoGm shows a photo once, also if a drive holds it several times, for example from your phone and from Google. After a scan it tells you about exact copies.
+
+- "Show" lists the extra files. "Delete" removes them and keeps one of each. "Later" leaves a button next to "Ask Qwen".
+- Before it deletes a file, PoGm compares every byte with the one that stays. Tags and collections stay.
+- Google's "Storage saver" makes photos smaller. PoGm hides the smaller one if name, day and look match, and shows the larger one with its tags. It never offers to delete these, because they are not the same file.
+- Copies on another drive are a backup. PoGm leaves them alone.
+- After you delete the copies in Google's album folders, the collections stay. But after "Reset PoGm" it cannot make those collections again.
+
+## Moving to a larger drive
+
+1. Quit PoGm. Copy the `PoGm` folder and your photo folders to the new drive, into the same places as before.
+2. Start PoGm on the new drive. It asks "Did you move your library here?". Press "Yes, use this drive".
+
+Tags, collections and what Qwen read stay. Keep the old drive until you have looked at the new one.
 
 ## Tags, collections, colors and search
 
@@ -94,7 +112,7 @@ PoGm does not use Google's descriptions, faces and favorites. Photos in the Arch
   Selecting a row or everything leaves the box out. It has its own check.
 - Search finds places too: a country, state or town, such as "America", "Germany", "Alaska" or "Tokyo". This needs a location in the photo or in Google's JSON file. Very near a border it can pick the wrong country.
   If your library is from an older version, scan the folder of your Google backup once more.
-- Delete removes the real file from the drive, for good. USB sticks have no Recycle Bin. Copies that PoGm hides in a Google backup are deleted too.
+- Delete removes the real file from the drive, for good. USB sticks have no Recycle Bin. Copies of it that PoGm hides are deleted too.
 - The eye next to a folder hides its photos from the library, search, tags and collections. Click the folder's name to still open it. Nothing is deleted.
 - Filters combine: every tag, color, folder, collection and name must match.
 - Search takes words for what is in a picture, places, `#tag`, color names such as `salmon`, hex codes such as `#3b78d8`, and file and folder names.
@@ -137,7 +155,9 @@ Copy a file in `app/themes/`, change the name on its first line and its tokens, 
 | `app/server/media.js` | Reads one file: size, date, EXIF, thumbnail |
 | `app/server/google.js` | Dates, albums and double photos of a Google Photos backup |
 | `app/server/places.js` | Finds the country, region and town of a position, in `places.gz` |
-| `app/server/remove.js` | Deletes files from the drive, with their hidden copies |
+| `app/server/copies.js` | Finds photos that a drive holds several times, and shows one |
+| `app/server/move.js` | Switches a library to the drive it was moved to |
+| `app/server/remove.js` | The only code that deletes your files: chosen photos, and exact duplicates |
 | `app/server/server.js` | Local web server: pages, thumbnails, originals, scans |
 | `app/server/color.js` | Finds the main colors of a picture and compares colors |
 | `app/server/organize.js` | Tags, collections and filters |

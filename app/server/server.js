@@ -7,12 +7,14 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { pipeline } from 'node:stream';
 import { colorTest, readPalette } from './color.js';
+import { duplicates } from './copies.js';
 import { emptyDb, openDb } from './db.js';
 import { fillFound } from './found.js';
 import { needsPreview, preview, transcode } from './media.js';
+import { movedHere, moveHere } from './move.js';
 import { organizer, tagName } from './organize.js';
 import { fillPlaces } from './places.js';
-import { removeFiles } from './remove.js';
+import { removeCopies, removeFiles } from './remove.js';
 import { APP_ROOT, fillColors } from './scan.js';
 import { BEST, models } from './qwen.js';
 import { drives, volumeOf } from './volume.js';
@@ -62,6 +64,8 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   const stopAsker = async () => { if (!asker) return; if (asker.child.connected) asker.child.disconnect(); await asker.gone; };
   const readMode = () => { const { reader } = readSettings(); return ['best', 'fast'].includes(reader) ? reader : 'auto'; };
   let left = { at: 0, n: 0 };
+  let deleting = false, copies = null; // what duplicates() found, until something changes
+  const idle = () => { if (job?.running || reader?.running || deleting) throw new HttpError(409, 'PoGm is still busy with your photos. Wait until it is done, or stop it first.'); };
   /** How many pictures Qwen has not seen yet. Counting a large library takes a moment, so not on every request. */
   function unread() {
     if (Date.now() - left.at > (reader?.running || job?.running ? 5000 : 30_000)) left = { at: Date.now(), n: canRead ? seenWords.left(readMode() === 'best' ? BEST : '') : 0 };
@@ -71,8 +75,9 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   const readSettings = () => { try { return JSON.parse(readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
 
   // The library remembers its drive. On another one it is a copy, and the user may not want to hand over their library.
-  let place = null;
-  try { place = volumeOf(dataDir).key; } catch {} // a strange drive: then never ask
+  let here = null;
+  try { here = volumeOf(dataDir); } catch {} // a strange drive: then never ask
+  const place = here?.key;
   const kind = place?.split(':')[0], home = place && db.prepare('SELECT key FROM home WHERE kind=?').get(kind)?.key;
   const settle = () => { if (place) db.prepare('INSERT OR REPLACE INTO home(kind, key) VALUES(?, ?)').run(kind, place); };
   let copied = !!home && home !== place && !!db.prepare('SELECT 1 FROM folder UNION SELECT 1 FROM tag UNION SELECT 1 FROM album').get();
@@ -91,6 +96,9 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     const { mount } = db.prepare('SELECT mount FROM volume WHERE id=?').get(volumeId);
     return found.includes(mount) ? mount : found[0] ?? (mount?.startsWith('\\\\') ? mount : undefined);
   }
+
+  // Were the photos copied here too? Then the library can use these from now on.
+  let moved = here ? movedHere(db, here, copied ? home : null, id => mountOf(id)).catch(() => []) : [];
 
   const mediaRow = db.prepare('SELECT * FROM media WHERE id=?');
   async function locate(id) {
@@ -153,7 +161,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'GET /api/library': async (req, res, url) => {
       const q = url.searchParams, colors = q.getAll('color');
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
-      const { where, values } = organize.filter({ folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
+      const { where, values } = organize.filter({ copies: q.has('copies'), folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
       const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0 };
       for (const r of db.prepare(`SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
           WHERE ${where} ORDER BY taken DESC, id DESC`).iterate(...values)) {
@@ -177,7 +185,8 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       }
       const scan = job && { folder: job.folder, counts: job.counts, error: job.error, running: job.running, stopped: !!job.stopped };
       const { child, ...progress } = reader ?? {};
-      send(res, 200, { copied, folders, scan, reader: canRead ? { ...progress, left: unread() } : null });
+      if (!job?.running) copies ??= duplicates(db);
+      send(res, 200, { copied, moved: (await moved).length > 0, copies: copies ?? { files: 0, bytes: 0 }, folders, scan, reader: canRead ? { ...progress, left: unread() } : null });
     },
 
     'POST /api/folder': async (req, res) => {
@@ -192,9 +201,9 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       const r = mediaRow.get(id);
       if (!r) throw new HttpError(404, 'Not in the library');
       const mount = await mountOf(r.volume_id);
-      const last = db.prepare('SELECT mount FROM volume WHERE id=?').get(r.volume_id).mount;
+      const last = db.prepare('SELECT mount FROM volume WHERE id=?').get(r.volume_id).mount, shown = r.copy_of && mediaRow.get(r.copy_of);
       send(res, 200, { id, name: basename(r.path), folder: dirname(join(mount ?? last, r.path)), online: !!mount, kind: r.kind,
-        size: r.size, taken: r.taken, width: r.width, height: r.height, duration: r.duration, error: r.error, place: r.place, exif: JSON.parse(r.exif ?? '{}'),
+        size: r.size, taken: r.taken, width: r.width, height: r.height, duration: r.duration, error: r.error, place: r.place, copyOf: shown ? join(mount ?? last, shown.path) : null, exif: JSON.parse(r.exif ?? '{}'),
         colors: readPalette(r.colors), seen: seenWords.of(id), tags: organize.tagsOf([id]).map(t => t.name), found: organize.foundOf([id]).map(t => t.name) });
     },
 
@@ -223,9 +232,17 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'POST /api/delete': async (req, res) => {
       const { ids, dry } = await readIds(req);
       if (typeof dry !== 'boolean') throw new HttpError(400, 'Expected dry to be true or false');
-      if (job?.running || reader?.running) throw new HttpError(409, 'PoGm is still busy with your photos. Wait until it is done, or stop it first.');
-      send(res, 200, await removeFiles(db, ids, id => mountOf(id, true), { dry }));
-      left.at = 0;
+      idle();
+      deleting = !dry;
+      try { send(res, 200, await removeFiles(db, ids, id => mountOf(id, true), { dry })); } finally { if (!dry) { deleting = false; copies = null; left.at = 0; } }
+    },
+    // Only exact copies, and only after comparing each with the file that stays. all: true means every copy, else ids.
+    'POST /api/copies/delete': async (req, res) => {
+      const { ids, all } = await readJson(req, 8e6);
+      if (all !== true && !(Array.isArray(ids) && ids.every(Number.isInteger))) throw new HttpError(400, 'Expected a list of ids');
+      idle();
+      deleting = true;
+      try { send(res, 200, await removeCopies(db, all === true ? null : ids, id => mountOf(id, true))); } finally { deleting = false; copies = null; }
     },
 
     'GET /api/organize': async (req, res) => send(res, 200, organize.list()),
@@ -294,6 +311,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'POST /api/scan': async (req, res) => {
       const { folder } = await readJson(req);
       if (job?.running) throw new HttpError(409, 'A scan is already running');
+      if (deleting) idle();
       if (typeof folder !== 'string' || !(await stat(folder).catch(() => null))?.isDirectory()) throw new HttpError(400, 'This folder cannot be opened');
       const child = fork(join(import.meta.dirname, 'scan-worker.js'), [dataDir, folder]);
       const mine = job = { child, folder, counts: null, error: null, running: true };
@@ -301,6 +319,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       child.on('exit', () => {
         mine.running = false;
         left.at = 0;
+        copies = null;
         if (!mine.finished && !mine.stopped) mine.error ??= 'The scan stopped unexpectedly. Scan again to continue.';
       });
       send(res, 200, {});
@@ -331,6 +350,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'POST /api/read': async (req, res) => {
       if (!canRead) throw new HttpError(501, 'Qwen is not on this stick');
       if (reader?.running) throw new HttpError(409, 'PoGm is already reading photos');
+      if (deleting) idle();
       await stopAsker(); // both at once may not fit in memory
       const mounts = {};
       for (const { id } of db.prepare('SELECT id FROM volume').all()) mounts[id] = await mountOf(id, true);
@@ -349,12 +369,19 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       send(res, 200, {});
     },
     'POST /api/keep': async (req, res) => { settle(); copied = false; send(res, 200, {}); },
+    'POST /api/moved': async (req, res) => {
+      idle();
+      for (const id of await moved) moveHere(db, id, here);
+      settle();
+      copied = false; moved = []; copies = null; left.at = 0;
+      send(res, 200, {});
+    },
     'POST /api/reset': async (req, res) => {
-      if (job?.running || reader?.running) throw new HttpError(409, 'PoGm is still busy with your photos. Stop that first, then try again.');
+      idle();
       emptyDb(db);
       rmSync(settingsFile, { force: true });
       settle();
-      copied = false; job = reader = null; left.at = 0;
+      copied = false; moved = []; copies = null; job = reader = null; left.at = 0;
       send(res, 200, {});
     },
     'POST /api/quit': async (req, res) => { res.on('finish', onQuit); send(res, 200, {}); },

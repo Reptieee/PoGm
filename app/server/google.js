@@ -1,7 +1,6 @@
 // Google Takeout, the backup of Google Photos. It puts the date of "IMG_1.jpg" in "IMG_1.jpg.supplemental-metadata.json" next to it,
 // cuts long names, turns "IMG_1(2).jpg" into "IMG_1.jpg.supplemental-metadata(2).json", and copies a photo into each album it is in.
 // Google does not document this. The rules come from tools that read many backups.
-import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { groupAlbums, transaction } from './db.js';
@@ -52,11 +51,11 @@ function googlePlace(json) {
 }
 
 /**
- * Uses Google's dates, makes a collection of each album, and hides the extra copies. folders: Map of path on the drive to names of JSON files in it.
+ * Uses Google's dates, and makes a collection of each album. folders: Map of path on the drive to names of JSON files in it.
  * Runs after a scan, so it also works when a ZIP was unpacked into a folder of its own, or when the JSON files came later.
  */
 export async function readGoogle(db, vol, mount, folders) {
-  const groups = new Map(), result = { albums: 0, copies: 0 };
+  const groups = new Map(), result = { albums: 0 };
   // "Takeout-1/Google Photos/Trip" and "Takeout-2/Google Photos/Trip" are two halves of one folder.
   const keyOf = dir => clean(dir.split('/').slice(-2).join('/'));
   for (const [dir, names] of folders) {
@@ -102,7 +101,6 @@ export async function readGoogle(db, vol, mount, folders) {
   transaction(db, () => {
     const setDate = db.prepare('UPDATE media SET taken=:taken, google=:google, place=:place WHERE id=:id');
     for (const d of dated) setDate.run(d);
-    result.copies = hideCopies(db, vol);
 
     const known = db.prepare('SELECT album_id FROM google_album WHERE folder=?');
     const put = db.prepare('INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT ?, coalesce(copy_of, id) FROM media WHERE id=?');
@@ -119,29 +117,4 @@ export async function readGoogle(db, vol, mount, folders) {
     if (result.albums) groupAlbums(db);
   });
   return result;
-}
-
-/** Shows one of each photo that a backup holds several times. The others stay in the library with copy_of set. Returns how many are hidden now. */
-function hideCopies(db, vol) {
-  const give = [
-    'INSERT OR IGNORE INTO media_tag(media_id, tag_id) SELECT :to, tag_id FROM media_tag WHERE media_id=:from',
-    'INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT album_id, :to FROM album_media WHERE media_id=:from',
-  ].map(sql => db.prepare(sql));
-  // The shown one was deleted or edited: show the others again, with its tags and collections. The search below then hides all but one.
-  const alone = db.prepare(`SELECT m.id AS "to", o.id AS "from" FROM media m JOIN media o ON o.id=m.copy_of WHERE m.volume_id=? AND (o.missing=1 OR o.size<>m.size)`).all(vol);
-  const show = db.prepare('UPDATE media SET copy_of=NULL WHERE id=?');
-  for (const pair of alone) { for (const s of give) s.run(pair); show.run(pair.to); }
-
-  // Same size and same thumbnail means the same file. This reads no originals, which matters on a USB stick.
-  const mine = 'volume_id=:vol AND google IS NOT NULL AND copy_of IS NULL AND missing=0 AND thumbed=1';
-  const first = new Map(), pairs = [];
-  for (const r of db.prepare(`SELECT m.id, m.size, t.webp FROM media m JOIN thumbs.thumb t ON t.media_id=m.id
-      WHERE ${mine} AND m.size IN (SELECT size FROM media WHERE ${mine} GROUP BY size HAVING count(*)>1) ORDER BY m.google DESC, m.id`).iterate({ vol })) {
-    const key = r.size + createHash('sha1').update(r.webp).digest('base64');
-    if (first.has(key)) pairs.push({ from: r.id, to: first.get(key) }); else first.set(key, r.id);
-  }
-  const hide = db.prepare('UPDATE media SET copy_of=:to WHERE id=:from OR copy_of=:from');
-  const drop = ['media_tag', 'album_media'].map(t => db.prepare(`DELETE FROM ${t} WHERE media_id=?`));
-  for (const pair of pairs) { for (const s of give) s.run(pair); hide.run(pair); for (const s of drop) s.run(pair.from); }
-  return db.prepare('SELECT count(*) n FROM media WHERE volume_id=? AND copy_of IS NOT NULL AND missing=0').get(vol).n;
 }

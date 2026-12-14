@@ -20,6 +20,20 @@ test('a date that the user did not write is dropped', () => {
   assert.equal(onlyWritten(order(0, 0), 'remove every screenshot').kind, 'screenshots');
 });
 
+test('what Qwen forgot is found again, so "my cat" never becomes "everything"', () => {
+  const tag = (text, more = {}) => onlyWritten({ ...order(0, 0), action: 'tag', ...more }, text);
+  for (const [text, name, want] of [
+    ['mark all images with people wearing glasses with a new tag called glasses', 'glasses', 'people wearing glasses'], ['add the tag #family to every photo with a baby', 'family', 'baby'], ['tag cats as cats', 'cats', 'cats'],
+    ['create a new tag called school and add it to all images with books', 'school', 'books'], ['add a tag named anime to all anime pictures', 'anime', 'anime'], ['tag the photos from march 2022 with a boat as sailing', 'sailing', 'boat'],
+    ['tag everything from june 2021 as summer', 'summer', ''], ['tag the selected photos as best', 'best', ''], ['please tag all my screenshots as screens', 'screens', ''],
+  ]) assert.equal(tag(text, { name }).showing, want, text);
+  assert.equal(tag('tag the photos from Japan as trip', { name: 'trip', place: 'Japan' }).showing, '');
+  assert.equal(tag('tag my pictures of America as trip', { name: 'trip', place: 'United States' }).showing, '');
+  assert.equal(tag('put #music on guitars', { showing: 'guitar' }).showing, 'guitar', 'Qwen knew it');
+  assert.deepEqual([tag('put #music on guitars').name, tag('mark every bicycle as bike.').name], ['music', 'bike']);
+  assert.deepEqual([tag('tag the selected photos as best').selected, tag('select all cats').selected], [true, false]);
+});
+
 test('a request means exactly the photos of that time and kind', () => {
   const at = (y, m, d) => Date.UTC(y, m - 1, d);
   const lib = { id: [1, 2, 3, 4, 5], taken: [at(2023, 3, 31), at(2022, 5, 1), at(2022, 3, 31), at(2022, 3, 1), at(2022, 2, 28)], video: [0, 1, 0, 1, 0], shot: [0, 0, 1, 0, 0] };

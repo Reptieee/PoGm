@@ -15,6 +15,7 @@
   --field: #15161d; --field-border: 1px dashed #22e0f080;
   --text: #f0f3f5; --muted: #9ba4ad; --label: var(--accent);
   --ok: var(--green); --warn: var(--amber); --bad: var(--pink);
+  --danger: #ff6a5e; --danger-ink: #200604; --danger-field: #0006;
   --label-before: "// "; --label-spacing: .12em; --case: uppercase;
   --shadow: none; --glow: 0 0 12px var(--accent); --panel-radius: 0px; --inset: 0px; --pad: 26px;
 }

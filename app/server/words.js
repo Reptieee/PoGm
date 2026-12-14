@@ -16,7 +16,7 @@ const ALSO = {
   phone: 'smartphone', computer: 'laptop pc desktop', gun: 'pistol rifle', weapon: 'gun pistol rifle sword knife', glasses: 'sunglasses goggles', hat: 'cap beanie helmet',
   skeleton: 'skull bones', drawing: 'comic cartoon illustration sketch', game: 'roblox minecraft gameplay', screenshot: 'screen', happy: 'smiling laughing', night: 'dark',
 };
-for (const [same, as] of [['person', 'human'], ['people', 'human'], ['ocean', 'sea'], ['bicycle', 'bike'], ['airplane', 'plane'], ['automobile', 'car'], ['laptop', 'computer'], ['comic', 'drawing']]) ALSO[same] = `${as} ${ALSO[as]}`;
+for (const [same, as] of [['person', 'human'], ['people', 'human'], ['someone', 'human'], ['somebody', 'human'], ['ocean', 'sea'], ['bicycle', 'bike'], ['airplane', 'plane'], ['automobile', 'car'], ['laptop', 'computer'], ['comic', 'drawing']]) ALSO[same] = `${as} ${ALSO[as]}`;
 
 const SKIP = new Set('a an and the in on of at to with is are my some photo photos picture pictures image images video videos'.split(' '));
 const split = text => text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
@@ -43,6 +43,11 @@ export function words(db) {
   // The search index reports internal row numbers that do not fit in a normal number, and Node would throw.
   drop.setReadBigInts(true); put.setReadBigInts(true);
   const tag = found(db);
+  /** The searchable text of a row in seen. People come after a ' · ' in about. */
+  const body = r => split([r.about, r.things, r.words, r.about?.includes(' · ') && 'human'].filter(Boolean).join(' ')).join(' ');
+  const copy = db.prepare(`INSERT OR IGNORE INTO seen(media_id, size, mtime, model, about, things, words, tagged)
+    SELECT m.id, m.size, m.mtime, s.model, s.about, s.things, s.words, s.tagged FROM seen s, media m WHERE s.media_id=:from AND m.id=:to AND s.error IS NULL RETURNING about, things, words`);
+  const copyTags = db.prepare('INSERT OR IGNORE INTO found(name, media_id, off) SELECT name, :to, off FROM found WHERE media_id=:from');
   const save = db.prepare(`INSERT OR REPLACE INTO seen(media_id, size, mtime, model, about, things, words, error) VALUES(:id, :size, :mtime, :model, :about, :things, :words, :error)`);
   return {
     /** better: also counts pictures that another model read. */
@@ -55,8 +60,16 @@ export function words(db) {
       save.run(row);
       tag(id, row.things, row.about);
       drop.run(id);
-      if (!row.error) put.run(id, split([row.about, row.things, row.words, answer.people?.length && 'human'].filter(Boolean).join(' ')).join(' '));
+      if (!row.error) put.run(id, body(row));
     }),
+    /** Another file of the same photo is shown from now on. Saves reading it again. Runs inside a transaction. */
+    give(pair) {
+      const row = copy.get(pair);
+      if (!row) return; // not read yet, or the other one was read too
+      copyTags.run(pair);
+      drop.run(pair.to);
+      put.run(pair.to, body(row));
+    },
     of: id => db.prepare('SELECT about, things, words, error FROM seen WHERE media_id=?').get(id),
   };
 }
