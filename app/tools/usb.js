@@ -18,14 +18,17 @@ export function volumes() {
   return JSON.parse(out).sort((a, b) => a.letter.localeCompare(b.letter));
 }
 
-/** Why PoGm must not go to this drive, or null if it may. */
-export function refusal(volume, systemLetter = (process.env.SystemDrive ?? 'C:')[0]) {
+/** Why PoGm must not go to this drive, or null if it may. update: PoGm with its large files is already there, so only small ones follow. */
+export function refusal(volume, systemLetter = (process.env.SystemDrive ?? 'C:')[0], update = false) {
+  const need = update ? 0.2e9 : 4e9;
   if (!volume) return 'There is no drive with that letter.';
   if (volume.letter.toUpperCase() === systemLetter.toUpperCase()) return 'That is the Windows drive, not a USB stick.';
   if (!['exFAT', 'NTFS'].includes(volume.fs)) return `That drive uses ${volume.fs || 'an unknown format'}. PoGm only copies to exFAT or NTFS, because FAT32 drives are often system partitions, such as a Linux one.`;
-  if (volume.free < 4e9) return `It needs 4 GB of free space. That drive has ${gb(volume.free)}.`;
+  if (volume.free < need) return `It needs ${gb(need)} of free space. That drive has ${gb(volume.free)}.`;
   return null;
 }
+
+const hasPoGm = v => existsSync(`${v.letter}:\\PoGm\\models`) && existsSync(`${v.letter}:\\PoGm\\runtime`);
 
 /** Copies everything into a folder and checks that the copied programs start. Returns what is missing. */
 export function copyTo(folder) {
@@ -57,10 +60,10 @@ if (import.meta.main) {
   if (process.platform !== 'win32') console.error('This command works on Windows only for now.');
   else if (!letter) {
     console.log('Drives on this computer:\n');
-    for (const v of list) console.log(`  ${v.letter}:  ${(v.label || '(no name)').padEnd(16)} ${(v.fs || '?').padEnd(6)} ${gb(v.free).padStart(9)} free   ${refusal(v) ? 'not for PoGm' : 'can hold PoGm'}`);
+    for (const v of list) console.log(`  ${v.letter}:  ${(v.label || '(no name)').padEnd(16)} ${(v.fs || '?').padEnd(6)} ${gb(v.free).padStart(9)} free   ${refusal(v, undefined, hasPoGm(v)) ? 'not for PoGm' : 'can hold PoGm'}`);
     console.log('\nTo copy PoGm, add the letter of your USB stick. Example: node app/tools/usb.js E');
   } else {
-    const volume = list.find(v => v.letter.toUpperCase() === letter.toUpperCase()), no = refusal(volume);
+    const volume = list.find(v => v.letter.toUpperCase() === letter.toUpperCase()), no = refusal(volume, undefined, !!volume && hasPoGm(volume));
     if (no) { console.error(`Nothing was copied. ${no}`); process.exit(1); }
     const folder = `${volume.letter}:\\PoGm`;
     console.log(`Copying PoGm to ${folder} on "${volume.label}". This can take a few minutes...`);
