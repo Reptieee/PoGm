@@ -6,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statS
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const PARTS = ['app', 'node_modules', 'package.json', 'package-lock.json', 'README.md', 'Start-Windows.bat', 'Start-Mac.command', 'start-linux.sh'];
+const PARTS = ['app', 'node_modules', 'package.json', 'package-lock.json', 'README.md', 'LICENSE', 'Start-Windows.bat', 'Start-Mac.command', 'start-linux.sh'];
 const RETIRED = ['app/themes/snowy.css']; // an update must remove these, but keep themes the user made
 const gb = n => (n / 1e9).toFixed(1) + ' GB';
 

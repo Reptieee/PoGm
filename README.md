@@ -134,3 +134,7 @@ Copy a file in `app/themes/`, change the name on its first line and its tokens, 
 - Camera RAW files are ignored.
 - You cannot skip ahead in videos that need converting, such as AVI and WMV.
 - A scanned folder cannot be removed from the library yet.
+
+## License
+
+[MIT](LICENSE). Qwen, llama.cpp, ffmpeg and Node are separate programs with their own licenses.
