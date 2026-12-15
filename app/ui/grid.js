@@ -1,6 +1,7 @@
 import { clock, dayName, el, icon, monthName } from './api.js';
 
 const HEADER = 56;
+const day = t => Math.floor(t / 864e5);
 
 /**
  * How far below the top of the screen to look, when the top is scrolled by top of at most max, on a screen h high.
@@ -87,7 +88,7 @@ export class Grid {
           y += h + gap; first = i; sum = 0;
         };
         while (i < view.length && lib.taken[view[i]] >= start) {
-          if (lib.group && i > first && lib.group[view[i]] !== lib.group[view[i - 1]]) close(false); // among duplicates, each photo gets its own row
+          if (lib.extra && i > first && day(lib.taken[view[i]]) !== day(lib.taken[view[i - 1]])) close(false); // among duplicates, each day gets its own row
           sum += this.#ratio(i++);
           if (sum * target + gap * (i - first - 1) >= width) close(true);
         }
@@ -171,7 +172,7 @@ export class Grid {
     if (lib.thumbed[v]) button.append(el('img', { src: `/thumb?id=${lib.id[v]}`, alt: '', decoding: 'async', draggable: false }));
     else button.append(el('span.blank', { textContent: 'No preview' }));
     if (video) button.append(el('span.length', { textContent: clock(lib.duration[v]) }));
-    if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { title: lib.folder[v] }, el('strong', { textContent: lib.extra[v] ? 'Copy' : 'Stays' }), ' in ' + lib.folder[v]));
+    if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { title: `${lib.extra[v] ? 'Copy' : 'Stays'} in ${lib.folder[v]}` }, el('strong', { textContent: lib.extra[v] ? 'Copy' : 'Stays' }), el('span', { textContent: lib.folder[v] })));
     button.append(el('span.check', {}, icon('check')));
     this.#mark(button, i);
     return button;

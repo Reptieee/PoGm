@@ -119,7 +119,8 @@ main { grid-area: main; position: relative; min-width: 0; min-height: 0; display
 .tile.shots img:only-of-type { grid-area: 1 / 1 / 3 / 3; }
 .tile.shots strong { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; color: #fff; font-weight: 600; text-shadow: 0 1px 6px #000; }
 .tile.shots small { font-size: 12px; font-weight: 400; }
-.copy { position: absolute; z-index: 2; top: 8px; right: 8px; max-width: calc(100% - 48px); padding: 1px 9px; border-radius: 99px; background: #000b; color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.copy { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; gap: 5px; max-width: calc(100% - 48px); padding: 1px 9px; border-radius: 99px; background: #000b; color: #fff; font-size: 12px; white-space: nowrap; }
+.copy span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* the folder gives way, "Stays" and "Copy" never do */
 .copy.stays { background: var(--ok); color: #000; }
 .length { position: absolute; right: 6px; bottom: 6px; padding: 1px 7px; border-radius: 99px; background: #000a; color: #fff; font: 11px/1.6 var(--font-mono); }
 

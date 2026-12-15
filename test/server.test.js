@@ -293,7 +293,7 @@ test('duplicates are counted, shown, and deleted only as asked', async () => {
     await scan(mine);
     assert.deepEqual((await json('/api/status')).copies, { files: 2, bytes: 2 * img.length });
     const shown = (await json('/api/library')).id, group = await json('/api/library?copies=1'), copies = group.id.filter((_, i) => group.extra[i]);
-    assert.deepEqual([shown.length, group.id.length, group.id[0], group.extra, new Set(group.group).size], [1, 3, shown[0], [0, 1, 1], 1], 'the one that stays comes first');
+    assert.deepEqual([shown.length, group.id.length, group.id[0], group.extra], [1, 3, shown[0], [0, 1, 1]], 'the one that stays comes first');
     assert.ok(group.folder.every(f => typeof f === 'string'));
     assert.match((await json('/api/media?id=' + copies[0])).copyOf, /[abc]\.png$/);
     assert.equal((await post('/api/copies/delete', { all: true }, { origin: 'http://evil.example' })).status, 403);

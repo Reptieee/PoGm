@@ -163,13 +163,13 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
       const dupes = q.has('copies');
       const { where, values } = organize.filter({ copies: dupes, folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
-      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0, ...(dupes && { extra: [], group: [], folder: [] }) };
-      // Among duplicates, the files of one photo stand together, at the date of the one that is shown. extra: 1 for a file that can go. group: which photo. folder: where the file is.
-      const sql = dupes ? `SELECT id, (SELECT taken FROM media s WHERE s.id=coalesce(media.copy_of, media.id)) AS taken, width, height, kind, duration, thumbed, size, shot, ${exact('media')} AS extra, coalesce(copy_of, id) AS grp, path FROM media
+      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0, ...(dupes && { extra: [], folder: [] }) };
+      // Among duplicates, the files of one photo stand together, at the date of the one that is shown. extra: 1 for a file that can go. folder: where the file is.
+      const sql = dupes ? `SELECT id, (SELECT taken FROM media s WHERE s.id=coalesce(media.copy_of, media.id)) AS taken, width, height, kind, duration, thumbed, size, shot, ${exact('media')} AS extra, path FROM media
           WHERE ${where} ORDER BY taken DESC, coalesce(copy_of, id) DESC, copy_of IS NOT NULL, id` : `SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
           WHERE ${where} ORDER BY taken DESC, id DESC`;
       for (const r of db.prepare(sql).iterate(...values)) {
-        if (dupes) { out.extra.push(r.extra); out.group.push(r.grp); out.folder.push(r.path.split('/').at(-2) ?? ''); }
+        if (dupes) { out.extra.push(r.extra); out.folder.push(r.path.split('/').at(-2) ?? ''); }
         out.id.push(r.id);
         out.taken.push(r.taken);
         out.ratio.push(r.width && r.height ? Math.round(r.width / r.height * 1000) / 1000 : 1);
