@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import sharp from 'sharp';
-import { duplicates } from '../app/server/copies.js';
+import { duplicates, exact, GROUPS, keepCopies } from '../app/server/copies.js';
 import { openDb } from '../app/server/db.js';
 import { movedHere, moveHere } from '../app/server/move.js';
 import { organizer } from '../app/server/organize.js';
@@ -40,7 +40,7 @@ test('exact copies are shown once in any folder, and deleting them keeps one of 
   await scan(db, join(pics, 'Phone'));
   assert.deepEqual(shown(), ['Camera/a.jpg', 'Camera/b.jpg', 'Phone/c.jpg']);
   assert.deepEqual({ ...duplicates(db) }, { files: 2, bytes: 2 * a.length });
-  assert.deepEqual(shown({ copies: true }), ['Phone/a again.jpg', 'Phone/a.jpg']);
+  assert.deepEqual(shown({ copies: true }), ['Camera/a.jpg', 'Phone/a again.jpg', 'Phone/a.jpg'], 'with the one that stays');
   const folders = db.prepare('SELECT id, prefix FROM folder').all(), phone = folders.find(f => f.prefix.endsWith('Phone/')).id, camera = folders.find(f => f.prefix.endsWith('Camera/')).id;
   assert.deepEqual(shown({ folder: phone }), ['Camera/a.jpg', 'Phone/c.jpg'], 'a folder still shows everything that is in it');
   db.prepare('UPDATE folder SET hidden=1 WHERE id=?').run(camera);
@@ -71,6 +71,24 @@ test('never deletes the last file of a photo', async () => {
   r = await removeCopies(db, null, on);
   assert.deepEqual([r.files, r.kept, files()], [0, 2, ['2/a.jpg', '3/a.jpg']]);
   assert.equal((await removeCopies(db, null, () => undefined)).away, 2);
+});
+
+test('the user picks which file stays', async () => {
+  const { pics, db, o, shown, id, files, on } = library(), a = await picture(), b = await picture();
+  for (const f of ['Google/a.jpg', 'Phone/a.jpg', 'Backup/a.jpg']) { put(join(pics, f), a); await scan(db, pics); } // Google's is shown
+  put(join(pics, 'Google/b.jpg'), b); await scan(db, pics); put(join(pics, 'Phone/b.jpg'), b); await scan(db, pics);
+  o.tag([id('Google/a.jpg')], ['mine']);
+  const group = () => db.prepare(`SELECT path, ${exact('media')} extra FROM media WHERE ${GROUPS} ORDER BY path`).all().map(r => `${r.path.split('/').slice(-2).join('/')} ${r.extra}`);
+  keepCopies(db, [id('Phone/a.jpg')]);
+  assert.deepEqual(shown(), ['Google/b.jpg', 'Phone/a.jpg']);
+  assert.deepEqual(shown({ tags: ['mine'] }), ['Phone/a.jpg'], 'the tag goes along');
+  assert.deepEqual(group(), ['Backup/a.jpg 1', 'Google/a.jpg 1', 'Google/b.jpg 0', 'Phone/a.jpg 0', 'Phone/b.jpg 1']);
+  keepCopies(db, [id('Phone/b.jpg'), id('Google/b.jpg')]);
+  assert.deepEqual(group(), ['Backup/a.jpg 1', 'Google/a.jpg 1', 'Phone/a.jpg 0'], 'both kept: no longer a duplicate');
+  await scan(db, pics);
+  assert.deepEqual(shown(), ['Google/b.jpg', 'Phone/a.jpg', 'Phone/b.jpg'], 'a scan respects the choice');
+  assert.equal((await removeCopies(db, null, on)).files, 2);
+  assert.deepEqual(files(), ['Google/b.jpg', 'Phone/a.jpg', 'Phone/b.jpg']);
 });
 
 test('one file under two names is not a copy', async () => {
@@ -106,7 +124,7 @@ test('a smaller version of a photo is hidden, but never counted as a duplicate',
   for (let i = 0; i < 2; i++) { await scan(db, pics); assert.deepEqual(shown(), want); } // and it stays that way
   assert.deepEqual(shown({ tags: ['trip'] }), ['Phone/IMG_1.jpg'], 'the larger one has the tag now');
   assert.deepEqual([shown({ shows: 'lighthouse' }), shown({ shows: 'human' }), shown({ found: ['cat'] })], Array(3).fill(['Phone/IMG_1.jpg']), 'and needs no second reading');
-  assert.deepEqual(shown({ copies: true }), ['album/IMG_1.jpg'], 'only the two small ones are the same file');
+  assert.deepEqual(shown({ copies: true }), ['Google/IMG_1.jpg', 'album/IMG_1.jpg'], 'only the two small ones are the same file, so the larger one is not offered');
   unlinkSync(join(pics, 'Phone/IMG_1.jpg'));
   await scan(db, pics);
   assert.ok(shown().includes('Google/IMG_1.jpg'), 'the small one is back');

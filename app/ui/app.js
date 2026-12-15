@@ -148,6 +148,7 @@ function drawPicked() {
   $('#picked').hidden = !picked.size;
   $('#picked strong').textContent = `${picked.size.toLocaleString()} selected`;
   $('#picked [data-run=uncollect]').hidden = !filter.album;
+  $('#picked [data-run=keep]').hidden = !filter.copies;
   document.body.classList.toggle('picking', picked.size > 0);
   grid.drawPicked();
 }
@@ -258,7 +259,20 @@ function drawStatus() {
   $('#s-stop').hidden = !s?.running;
 }
 
+const DAY = 864e5;
+/** Among duplicates, the copies of the day at the top are selected, and only those. So Delete is one key away. */
+function pickDay() {
+  if (!filter.copies || !lib?.extra) return (pickDay.day = null);
+  const day = Math.floor(grid.topDate() / DAY);
+  if (day === pickDay.day) return;
+  pickDay.day = day;
+  picked.clear();
+  for (let i = 0; i < lib.id.length; i++) if (lib.extra[i] && Math.floor(lib.taken[i] / DAY) === day) picked.add(lib.id[i]);
+  drawPicked();
+}
+
 function drawPosition() {
+  pickDay();
   const at = grid.topDate();
   $('#s-date').textContent = at == null ? '' : dayName(at);
   $('#s-pos').textContent = grid.view.length ? `${(grid.focus + 1).toLocaleString()} / ${grid.view.length.toLocaleString()}` : '';
@@ -372,15 +386,16 @@ function askCopies() {
   change({ copiesSeen: n });
   ask('Duplicate images found', `${n === 1 ? 'One file on your drive is an exact copy' : `${n.toLocaleString()} files on your drive are exact copies`} of other photos or videos. That takes up ${bytes(size)}.
 
-PoGm already shows each photo only once. "Delete" removes the extra files from the drive, and keeps one of each.`,
+PoGm already shows each photo only once. "Delete" removes the extra files from the drive, and keeps one of each. "Show" lets you choose which one stays.`,
     ['Later', () => askBox.close()],
     ['Show', () => { askBox.close(); organizer.apply({ ...NONE, copies: true }); }],
     ['Delete', () => removeCopies(), true]);
 }
 /** ids: only these, or all of them. */
 function removeCopies(ids) {
+  if (ids && lib.extra) ids = ids.filter(id => lib.extra[lib.id.indexOf(id)]); // the files that stay are left alone
   const n = ids?.length ?? status.copies.files;
-  if (!n) return;
+  if (!n) return report(new Error('These files stay. Select the ones marked "Copy" to delete them.'));
   ask(`Delete ${files(n)} for good?`, `One of each stays, with its tags and collections. PoGm first compares every file with the one that stays, so this can take a few minutes.
 
 The extra files are deleted from your drive, not moved to the Recycle Bin. You cannot undo this.`,
@@ -445,6 +460,13 @@ const actions = {
   palette: () => palette.open(search),
   ask: () => { if (status.reader) helper.open(); },
   copies: askCopies,
+  keep: async () => {
+    try { await api('copies/keep', { ids: [...picked] }); } catch (e) { return report(e); }
+    unpick();
+    pickDay.day = null;
+    await Promise.all([organizer.refresh(), load()]);
+    await poll();
+  },
   newAlbum: () => organizer.newAlbum(),
   clearFilters: () => organizer.apply(NONE),
   tag: () => organizer.tagMenu(target()),

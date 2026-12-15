@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { pipeline } from 'node:stream';
 import { colorTest, readPalette } from './color.js';
-import { duplicates } from './copies.js';
+import { duplicates, exact, keepCopies } from './copies.js';
 import { emptyDb, openDb } from './db.js';
 import { fillFound } from './found.js';
 import { needsPreview, preview, transcode } from './media.js';
@@ -153,7 +153,7 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
   const routes = {
     'GET /': async (req, res) => {
       const list = themes(), wanted = readSettings().theme;
-      const theme = list.find(t => t.id === wanted) ?? list.find(t => t.id === 'gothic') ?? list[0];
+      const theme = list.find(t => t.id === wanted) ?? list.find(t => t.id === 'rainy') ?? list[0];
       send(res, 200, readFileSync(join(UI, 'index.html'), 'utf8').replaceAll('{{theme}}', theme.id), TYPES['.html']);
     },
 
@@ -161,10 +161,15 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
     'GET /api/library': async (req, res, url) => {
       const q = url.searchParams, colors = q.getAll('color');
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
-      const { where, values } = organize.filter({ copies: q.has('copies'), folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
-      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0 };
-      for (const r of db.prepare(`SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
-          WHERE ${where} ORDER BY taken DESC, id DESC`).iterate(...values)) {
+      const dupes = q.has('copies');
+      const { where, values } = organize.filter({ copies: dupes, folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
+      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0, ...(dupes && { extra: [] }) };
+      // Among duplicates, the files of one photo stand together, at the date of the one that is shown. extra: 1 for a file that can go.
+      const sql = dupes ? `SELECT id, (SELECT taken FROM media s WHERE s.id=coalesce(media.copy_of, media.id)) AS taken, width, height, kind, duration, thumbed, size, shot, ${exact('media')} AS extra FROM media
+          WHERE ${where} ORDER BY taken DESC, coalesce(copy_of, id) DESC, copy_of IS NOT NULL, id` : `SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
+          WHERE ${where} ORDER BY taken DESC, id DESC`;
+      for (const r of db.prepare(sql).iterate(...values)) {
+        if (dupes) out.extra.push(r.extra);
         out.id.push(r.id);
         out.taken.push(r.taken);
         out.ratio.push(r.width && r.height ? Math.round(r.width / r.height * 1000) / 1000 : 1);
@@ -369,6 +374,13 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       send(res, 200, {});
     },
     'POST /api/keep': async (req, res) => { settle(); copied = false; send(res, 200, {}); },
+    'POST /api/copies/keep': async (req, res) => {
+      const { ids } = await readIds(req);
+      idle();
+      keepCopies(db, ids);
+      copies = null;
+      send(res, 200, {});
+    },
     'POST /api/moved': async (req, res) => {
       idle();
       for (const id of await moved) moveHere(db, id, here);

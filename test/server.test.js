@@ -63,7 +63,7 @@ test('only the browser opened by the start file gets in', async () => {
 });
 
 test('serves its own files and nothing else', async () => {
-  assert.match((await get('/')).body.toString(), /themes\/gothic\.css/);
+  assert.match((await get('/')).body.toString(), /themes\/rainy\.css/);
   assert.equal((await get('/ui/app.js')).status, 200);
   for (const path of ['/ui/../server/db.js', '/ui/%2e%2e/server/db.js', '/ui/..%5cserver%5cdb.js', '/themes/../../package.json', '/data/library.db']) {
     assert.equal((await get(path)).status, 404, path);
@@ -190,7 +190,7 @@ test('settings survive, bad input is refused', async () => {
   for (const bad of ['nope', [], 5]) assert.equal((await post('/api/settings', bad)).status, 400);
   assert.equal((await post('/api/settings', { x: 'y'.repeat(70000) })).status, 413);
   await post('/api/settings', { theme: '../../x' });
-  assert.match((await get('/')).body.toString(), /themes\/gothic\.css/);
+  assert.match((await get('/')).body.toString(), /themes\/rainy\.css/);
   writeFileSync(join(dataDir, 'settings.json'), '{half');
   assert.deepEqual(await json('/api/settings'), {});
 });
@@ -292,8 +292,8 @@ test('duplicates are counted, shown, and deleted only as asked', async () => {
   await withServer(join(dir, 'data'), async () => {
     await scan(mine);
     assert.deepEqual((await json('/api/status')).copies, { files: 2, bytes: 2 * img.length });
-    const shown = (await json('/api/library')).id, copies = (await json('/api/library?copies=1')).id;
-    assert.deepEqual([shown.length, copies.length], [1, 2]);
+    const shown = (await json('/api/library')).id, group = await json('/api/library?copies=1'), copies = group.id.filter((_, i) => group.extra[i]);
+    assert.deepEqual([shown.length, group.id.length, group.id[0], group.extra], [1, 3, shown[0], [0, 1, 1]], 'the one that stays comes first');
     assert.match((await json('/api/media?id=' + copies[0])).copyOf, /[abc]\.png$/);
     assert.equal((await post('/api/copies/delete', { all: true }, { origin: 'http://evil.example' })).status, 403);
     for (const body of [{}, { all: 'yes' }, { ids: ['1'] }]) assert.equal((await post('/api/copies/delete', body)).status, 400);

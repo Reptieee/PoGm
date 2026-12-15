@@ -1,4 +1,4 @@
-import { EXACT } from './copies.js';
+import { GROUPS } from './copies.js';
 import { transaction } from './db.js';
 import { wordQuery } from './words.js';
 
@@ -87,9 +87,9 @@ export function organizer(db) {
       ? db.prepare(`${TREE} DELETE FROM album_media WHERE album_id IN (SELECT id FROM tree) AND media_id IN ${known}`).run(id, JSON.stringify(ids))
       : db.prepare(`INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT a.id, v.value FROM album a, ${known} v WHERE a.id=?`).run(JSON.stringify(ids), id)),
 
-    /** SQL for a set of filters, all of which must match: { where, values }. copies: only the exact copies, which are hidden otherwise. */
+    /** SQL for a set of filters, all of which must match: { where, values }. copies: only the photos with exact copies, the hidden ones too. */
     filter({ copies, folder, album, tags, found = [], colors, name, shows, place }) {
-      const where = [copies ? EXACT : 'missing=0 AND copy_of IS NULL' + (folder ? '' : visible(db, 'media'))], values = [];
+      const where = [copies ? GROUPS : 'missing=0 AND copy_of IS NULL' + (folder ? '' : visible(db, 'media'))], values = [];
       const add = (sql, ...v) => { where.push(sql); values.push(...v); };
       if (folder) add(`EXISTS (SELECT 1 FROM folder f WHERE f.id=? AND (${holds('f', 'media')} OR EXISTS (SELECT 1 FROM media c WHERE c.copy_of=media.id AND c.missing=0 AND ${holds('f', 'c')})))`, folder);
       if (album) add(`id IN (${TREE} SELECT media_id FROM album_media WHERE album_id IN (SELECT id FROM tree))`, album);

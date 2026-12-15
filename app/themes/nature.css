@@ -2,12 +2,12 @@
 :root {
   color-scheme: light;
   --accent: #14432a; --accent-ink: #f0f7ea;
-  --radius: 24px; --blur: 10px;
+  --radius: 24px; --blur: 18px;
   --font: "Avenir Next", "Century Gothic", "URW Gothic", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-head: "Avenir Next", "Century Gothic", "URW Gothic", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; --head-weight: 450; --head-spacing: -.02em;
   --font-mono: var(--font);
-  --bg: radial-gradient(70% 70% at 85% 10%, #b3d9bb, transparent), linear-gradient(200deg, #c3ddc9, #d9eadb);
-  --panel: #f2efe6; --pop: #f7f5ee; --viewer: #07130c;
+  --bg: radial-gradient(70% 70% at 85% 10%, #b3d9bb, transparent), radial-gradient(45% 40% at 8% 92%, #93c3a3, transparent), radial-gradient(35% 30% at 55% 55%, #eef5e2b3, transparent), linear-gradient(200deg, #c3ddc9, #d9eadb);
+  --panel: #f7f5ee8c; --pop: #f7f5ee; --viewer: #07130c;
   --hover: #14432a14; --active: var(--accent); --active-ink: var(--accent-ink);
   --line: #d9d5c6; --border: 0px solid transparent;
   --field: #ffffff; --field-border: 1px solid transparent;
@@ -20,5 +20,5 @@
 .stat strong { font-size: 34px; }
 .stat:first-child { background: var(--accent); color: var(--accent-ink); }
 .stat:first-child :is(h3, small) { color: inherit; opacity: .85; }
-.status { background: #0b2617; --status-ink: #dcebdc; --status-bad: #ffb9b0; --ok: #a9d13b; --warn: #f0c14b; --bad: #ff8d80; border-radius: 99px; padding-inline: 20px; min-height: 38px; }
+.status { background: #0b2617d9; --status-ink: #dcebdc; --status-bad: #ffb9b0; --ok: #a9d13b; --warn: #f0c14b; --bad: #ff8d80; border-radius: 99px; padding-inline: 20px; min-height: 38px; }
 #grid { --gap: 8px; }

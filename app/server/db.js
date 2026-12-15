@@ -63,6 +63,7 @@ export function openDb(dir) {
       google INTEGER,                     -- in a Google backup: 1 = Google's date was used, 0 = it has none
       copy_of INTEGER,                    -- the media id that is shown instead, for a photo the drive holds twice, see copies.js
       copy_size INTEGER,                  -- how large that one was then. Another size now means it was edited.
+      keep INTEGER NOT NULL DEFAULT 0,    -- 1 = the user wants this file, so it is never offered as a duplicate
       shot INTEGER NOT NULL DEFAULT 0,    -- 1 = a screenshot
       place TEXT,                         -- 'US|Alaska|Anchorage', '' = unknown, null = not looked up yet
       UNIQUE(volume_id, path)
@@ -116,7 +117,7 @@ export function openDb(dir) {
 
   // Libraries made by older versions lack these columns.
   for (const [table, column, type] of [['volume', 'mount', 'TEXT'], ['media', 'colors', 'BLOB'], ['media', 'google', 'INTEGER'], ['media', 'copy_of', 'INTEGER'], ['folder', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
-    ['media', 'shot', 'INTEGER NOT NULL DEFAULT 0'], ['media', 'place', 'TEXT'], ['seen', 'tagged', 'INTEGER'], ['media', 'copy_size', 'INTEGER']]) {
+    ['media', 'shot', 'INTEGER NOT NULL DEFAULT 0'], ['media', 'place', 'TEXT'], ['seen', 'tagged', 'INTEGER'], ['media', 'copy_size', 'INTEGER'], ['media', 'keep', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
   // Holds every column the timeline needs, so listing the library reads the stick in order instead of jumping around.

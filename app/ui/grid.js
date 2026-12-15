@@ -160,6 +160,7 @@ export class Grid {
     if (lib.thumbed[v]) button.append(el('img', { src: `/thumb?id=${lib.id[v]}`, alt: '', decoding: 'async', draggable: false }));
     else button.append(el('span.blank', { textContent: 'No preview' }));
     if (video) button.append(el('span.length', { textContent: clock(lib.duration[v]) }));
+    if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { textContent: lib.extra[v] ? 'Copy' : 'Stays' }));
     button.append(el('span.check', {}, icon('check')));
     this.#mark(button, i);
     return button;

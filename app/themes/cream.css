@@ -5,8 +5,8 @@
   --radius: 22px; --blur: 16px;
   --font: "SF Pro Rounded", ui-rounded, "Segoe UI Variable Text", "Segoe UI", Ubuntu, system-ui, sans-serif; --head-weight: 700; --head-spacing: -.02em;
   --font-mono: var(--font);
-  --bg: linear-gradient(160deg, #fbdcd9, #f7c9cb 45%, #fbe9dc);
-  --panel: #fffaf6e6; --pop: #fffaf6; --viewer: #1b1620;
+  --bg: radial-gradient(45% 40% at 85% 10%, #ffffffb3, transparent), radial-gradient(50% 45% at 6% 94%, #f09aa380, transparent), linear-gradient(160deg, #fbdcd9, #f7c9cb 45%, #fbe9dc);
+  --panel: #fffaf68c; --pop: #fffaf6; --viewer: #1b1620;
   --hover: #2642e014; --active: var(--accent); --active-ink: var(--accent-ink);
   --line: #f0d9d2; --border: 0px solid transparent;
   --field: #ffffff; --field-border: 1px solid #f3dcd6;

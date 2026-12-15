@@ -83,8 +83,8 @@ async function sameBytes(one, two) {
 export async function removeCopies(db, ids, mountOf) {
   const result = { files: 0, bytes: 0, kept: 0, away: 0, failed: 0 }, gone = [], mounts = new Map();
   const todo = db.prepare(`SELECT id, volume_id, path, size, mtime, copy_of FROM media WHERE ${EXACT}${ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''}`).all(...(ids ? [JSON.stringify(ids)] : []));
-  // The file that stays is never in todo: it is the one that is shown, or the oldest of this size.
-  const stays = db.prepare('SELECT volume_id, path, size, mtime FROM media WHERE (id=:to OR (copy_of=:to AND id<:id)) AND size=:size AND missing=0 ORDER BY id=:to DESC, id LIMIT 1');
+  // The file that stays is never in todo: see exact() in copies.js.
+  const stays = db.prepare('SELECT volume_id, path, size, mtime FROM media WHERE (id=:to OR (copy_of=:to AND (id<:id OR keep=1))) AND id<>:id AND size=:size AND missing=0 ORDER BY id=:to DESC, keep DESC, id LIMIT 1');
   const check = async (r, mount) => {
     const file = join(mount, r.path), st = await lstat(file, { bigint: true });
     return st.isFile() && Number(st.size) === r.size && sameTime(Number(st.mtimeMs), r.mtime) && { real: realpathSync.native(file), disk: `${st.dev}:${st.ino}` };
