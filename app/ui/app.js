@@ -259,21 +259,8 @@ function drawStatus() {
   $('#s-stop').hidden = !s?.running;
 }
 
-const DAY = 864e5;
-/** Among duplicates, the copies of the day in the middle of the screen are selected, and only those. So Delete is one key away. */
-function pickDay() {
-  if (!filter.copies || !lib?.extra) return (pickDay.day = null);
-  const day = Math.floor(grid.middleDate() / DAY);
-  if (day === pickDay.day) return;
-  pickDay.day = day;
-  picked.clear();
-  for (let i = 0; i < lib.id.length; i++) if (lib.extra[i] && Math.floor(lib.taken[i] / DAY) === day) picked.add(lib.id[i]);
-  drawPicked();
-}
-
 function drawPosition() {
-  pickDay();
-  const at = filter.copies ? grid.middleDate() : grid.topDate(); // among duplicates, the day whose copies are selected
+  const at = grid.topDate();
   $('#s-date').textContent = at == null ? '' : dayName(at);
   $('#s-pos').textContent = grid.view.length ? `${(grid.focus + 1).toLocaleString()} / ${grid.view.length.toLocaleString()}` : '';
 }
@@ -463,7 +450,6 @@ const actions = {
   keep: async () => {
     try { await api('copies/keep', { ids: [...picked] }); } catch (e) { return report(e); }
     unpick();
-    pickDay.day = null;
     await Promise.all([organizer.refresh(), load()]);
     await poll();
   },

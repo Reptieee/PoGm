@@ -2,16 +2,6 @@ import { clock, dayName, el, icon, monthName } from './api.js';
 
 const HEADER = 56;
 const day = t => Math.floor(t / 864e5);
-
-/**
- * How far below the top of the screen to look, when the top is scrolled by top of at most max, on a screen h high.
- * The middle, but at the very top it is the top edge and at the very end the bottom edge. Rows there never reach the middle.
- */
-export function probe(top, max, h) {
-  if (max <= h) return max > 0 ? h * top / max : 0;
-  const left = max - top;
-  return top < h / 2 ? top : left < h / 2 ? h - left : h / 2;
-}
 const MAX_HEIGHT = 15e6; // Firefox stops laying out elements near 17.8 million px
 
 /**
@@ -239,11 +229,6 @@ export class Grid {
   goTo({ from, to }) { const row = this.months().find(r => r.start >= from && r.start < to); if (row) this.scrollToRow(row); }
   scrollToRow(row) { this.scroller.scrollTop = row.y + this.grid.offsetTop; this.setFocus(row.first, { scroll: false }); }
   topDate() { return this.rows.length ? this.lib.taken[this.view[this.#rowAt(this.scroller.scrollTop + 1).first]] : null; }
-  /** The date of the row in the middle of the screen. So that every row can get there, see probe(). */
-  middleDate() {
-    const s = this.scroller, y = s.scrollTop + probe(s.scrollTop, s.scrollHeight - s.clientHeight, s.clientHeight);
-    return this.rows.length ? this.lib.taken[this.view[this.#rowAt(Math.max(y, this.grid.offsetTop + 1)).first]] : null;
-  }
 
   // --- date scrubber ---
 
