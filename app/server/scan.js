@@ -5,7 +5,7 @@ import { palette } from './color.js';
 import { hideCopies } from './copies.js';
 import { openDb, transaction } from './db.js';
 import { readGoogle } from './google.js';
-import { fallbackTaken, isScreenshot, kindOf, readMedia, ToolMissing } from './media.js';
+import { isScreenshot, kindOf, nameTaken, readMedia, ToolMissing } from './media.js';
 import { placeOf } from './places.js';
 import { folderPrefix, relPath, volumeId, volumeOf } from './volume.js';
 
@@ -113,7 +113,7 @@ export async function scan(db, folder, onProgress = () => {}) {
 
     const moved = old ? null : await movedFrom(file, st, mtime);
     if (moved) { gone.delete(moved.path.normalize('NFC')); counts.moved++; }
-    const row = { id: (old ?? moved)?.id ?? null, vol, path, kind, size: st.size, mtime, taken: fallbackTaken(st.mtimeMs),
+    const row = { id: (old ?? moved)?.id ?? null, vol, path, kind, size: st.size, mtime, taken: nameTaken(path, st.mtimeMs),
       width: null, height: null, duration: null, exif: null, colors: null, error: null, thumbed: 0,
       google: moved?.google ?? null, copy_of: moved?.copy_of ?? null, shot: 0, place: moved?.place ?? null };
     // Online-only OneDrive files take no disk space. Reading one would start a download.

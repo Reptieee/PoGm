@@ -91,7 +91,7 @@ PoGm does not use Google's descriptions, faces and favorites. Photos in the Arch
 After a scan PoGm tells you about exact copies, for example of a photo from your phone and from Google. Until you delete them, "All" shows them right after the photo, marked "Copy" with their folder. Tags, collections and searches show each photo once.
 
 - "Delete" removes the extra files and keeps one of each. "Later" leaves a button next to "Ask Qwen".
-- "Show" lists each day in its own row, with all files of each photo and the folder each one is in. The one marked "Stays" is kept, the ones marked "Copy" can go. Select the copies you want to remove and click Delete.
+- "Show" lists each day in its own row, with all files of each photo and the folder each one is in. The one marked "Stays" is kept, the ones marked "Copy" can go. All copies start selected: deselect the ones you want to keep, then click Delete.
 - To choose another file, select it and click "Keep". It is shown from now on, with the tags. Keep two files of the same photo and both stay.
 - Before it deletes a file, PoGm compares every byte with the one that stays. Tags and collections stay.
 - Google's "Storage saver" makes photos smaller. PoGm hides the smaller one if name, day and look match, and shows the larger one with its tags. It never offers to delete these, because they are not the same file.

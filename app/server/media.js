@@ -125,6 +125,24 @@ export function readMedia(file, kind) {
 }
 export const fallbackTaken = localWallClock;
 
+// A date in a file name, as phones and apps write it: IMG_20240101_101010, PXL_20240101_101010123, Screenshot_2024-01-01-10-10-10, IMG-20240101-WA0001.
+const NAME_DATE = /(?<!\d)((?:19|20)\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[-_ .T]?([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/;
+const DAY = 864e5;
+
+/**
+ * When a photo without a date inside was taken, from its name, else from the file's time. As wall clock time, like exifTime().
+ * Copying a phone can give files the time of the copy. The name still holds the day, and often the time.
+ * A name with only the day keeps the file's time if that is on the same day, else it is noon.
+ */
+export function nameTaken(path, mtimeMs) {
+  const file = localWallClock(mtimeMs), m = NAME_DATE.exec(path.slice(path.lastIndexOf('/') + 1));
+  if (!m) return file;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number), day = Date.UTC(y, mo - 1, d);
+  if (new Date(day).getUTCDate() !== d || day > Date.now() + DAY) return file; // February 30th, or the future: not a date
+  if (m[4]) return Date.UTC(y, mo - 1, d, h, mi, s);
+  return file >= day && file < day + DAY ? file : day + DAY / 2;
+}
+
 /** JPEGs for Qwen: the whole photo, or three moments of a video. */
 export async function pictures(file, kind, duration, px) {
   if (file.length > 259) file = toNamespacedPath(file);

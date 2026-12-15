@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isScreenshot } from '../app/server/media.js';
+import { isScreenshot, nameTaken } from '../app/server/media.js';
 import { onlyWritten } from '../app/server/qwen.js';
 import { matching, period } from '../app/ui/helper.js';
 import { findPlaces, placeName } from '../app/ui/places.js';
@@ -61,4 +61,18 @@ test('screenshots are told from photos by their name', () => {
   for (const path of ['a/Screenshot_20220301-101010_Chrome.jpg', 'a/Screen Shot 2019-01-01.png', 'Zrzut ekranu 1.png', 'x/Screenshots/abc.jpg', 'b/IMG_0123.PNG', 'b/IMG_0123(1).PNG']) assert.ok(isScreenshot(path, null), path);
   for (const path of ['a/IMG_0123.JPG', 'a/holiday.png', 'Screenshots of my game/cover.jpg', 'a/screenshot.mp4', 'PXL_2022.jpg']) assert.ok(!isScreenshot(path, null), path);
   assert.ok(!isScreenshot('a/IMG_1.PNG', '{"Make":"Canon"}'), 'a camera made it');
+});
+
+test('photos without a date inside get the date in their name', () => {
+  const at = (y, mo, d, h = 0, mi = 0, s = 0) => Date.UTC(y, mo - 1, d, h, mi, s), copied = Date.UTC(2026, 11, 15, 12) + new Date(Date.UTC(2026, 11, 15, 12)).getTimezoneOffset() * 6e4; // copied today, 12:00 here
+  for (const [name, want] of [
+    ['DCIM/Camera/IMG_20240101_101010.jpg', at(2024, 1, 1, 10, 10, 10)], ['PXL_20240104_101112345.jpg', at(2024, 1, 4, 10, 11, 12)],
+    ['Screenshots/Screenshot_2024-01-02-10-11-12-123_com.app.name.jpg', at(2024, 1, 2, 10, 11, 12)], ['VID_20240105_101112.mp4', at(2024, 1, 5, 10, 11, 12)],
+    ['ScreenRecorder/Screenrecorder-2024-01-07-10-11-12-123.mp4', at(2024, 1, 7, 10, 11, 12)], ['mr_1_20240106101112.jpg', at(2024, 1, 6, 10, 11, 12)],
+    ['WhatsApp/IMG-20240103-WA0001.jpg', at(2024, 1, 3, 12)], ['IMG_20261215_WA.jpg', at(2026, 12, 15, 12)],
+    ['photo.jpg', at(2026, 12, 15, 12)], ['IMG_20241332_101010.jpg', at(2026, 12, 15, 12)], ['IMG_20230230.jpg', at(2026, 12, 15, 12)],
+    ['IMG_20991231_101010.jpg', at(2026, 12, 15, 12)], ['1700000000000.jpg', at(2026, 12, 15, 12)], ['2024/beach.jpg', at(2026, 12, 15, 12)],
+  ]) assert.equal(new Date(nameTaken(name, copied)).toISOString(), new Date(want).toISOString(), name);
+  const sameDay = Date.UTC(2024, 0, 3, 18, 30) + new Date(Date.UTC(2024, 0, 3, 18, 30)).getTimezoneOffset() * 6e4;
+  assert.equal(nameTaken('IMG-20240103-WA0001.jpg', sameDay), at(2024, 1, 3, 18, 30), 'the file time, when it is on that day');
 });

@@ -58,8 +58,10 @@ async function load() {
   const start = performance.now();
   const turn = load.turn = (load.turn ?? 0) + 1, next = await api(query(filter));
   if (turn !== load.turn) return 0; // a newer filter is already on its way
+  const opening = next.extra && !lib?.extra; // Duplicates just opened: every copy starts selected, the user deselects what to keep
   lib = next;
   show();
+  if (opening) { picked.clear(); for (let i = 0; i < lib.id.length; i++) if (lib.extra[i]) picked.add(lib.id[i]); drawPicked(); }
   return performance.now() - start;
 }
 
