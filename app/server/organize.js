@@ -1,4 +1,4 @@
-import { GROUPS } from './copies.js';
+import { EXACT, GROUPS } from './copies.js';
 import { transaction } from './db.js';
 import { wordQuery } from './words.js';
 
@@ -87,8 +87,15 @@ export function organizer(db) {
       ? db.prepare(`${TREE} DELETE FROM album_media WHERE album_id IN (SELECT id FROM tree) AND media_id IN ${known}`).run(id, JSON.stringify(ids))
       : db.prepare(`INSERT OR IGNORE INTO album_media(album_id, media_id) SELECT a.id, v.value FROM album a, ${known} v WHERE a.id=?`).run(JSON.stringify(ids), id)),
 
-    /** SQL for a set of filters, all of which must match: { where, values }. copies: only the photos with exact copies, the hidden ones too. */
+    /**
+     * SQL for a set of filters, all of which must match: { where, values, withCopies }. copies: only the photos with exact copies, the hidden ones too.
+     * withCopies: no filter, so the timeline also lists the exact copies that are not deleted yet. Nobody wonders where a file went. Filters show each photo once.
+     */
+    /** SQL for the exact copies the timeline lists, see withCopies. */
+    copiesWhere: () => EXACT + visible(db, 'media'),
+
     filter({ copies, folder, album, tags, found = [], colors, name, shows, place }) {
+      const withCopies = !copies && !folder && !album && !tags.length && !found.length && !colors.length && !name && !shows && !place;
       const where = [copies ? GROUPS : 'missing=0 AND copy_of IS NULL' + (folder ? '' : visible(db, 'media'))], values = [];
       const add = (sql, ...v) => { where.push(sql); values.push(...v); };
       if (folder) add(`EXISTS (SELECT 1 FROM folder f WHERE f.id=? AND (${holds('f', 'media')} OR EXISTS (SELECT 1 FROM media c WHERE c.copy_of=media.id AND c.missing=0 AND ${holds('f', 'c')})))`, folder);
@@ -102,7 +109,7 @@ export function organizer(db) {
         if (query) add('id IN (SELECT rowid FROM seen_text WHERE seen_text MATCH ?)', query); else add('0');
       }
       if (name) add(`path LIKE ? ESCAPE '\\'`, '%' + name.replace(/[\\%_]/g, '\\$&') + '%');
-      return { where: where.join(' AND '), values };
+      return { where: where.join(' AND '), values, withCopies };
     },
   };
 }

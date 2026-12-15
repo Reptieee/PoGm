@@ -162,14 +162,20 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
       const q = url.searchParams, colors = q.getAll('color');
       if (!colors.every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new HttpError(400, 'Expected colours like #1a2b3c');
       const dupes = q.has('copies');
-      const { where, values } = organize.filter({ copies: dupes, folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
-      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0, ...(dupes && { extra: [], folder: [] }) };
+      const { where, values, withCopies } = organize.filter({ copies: dupes, folder: Number(q.get('folder')), album: Number(q.get('album')), tags: q.getAll('tag'), found: q.getAll('found'), colors, name: q.get('name'), shows: q.get('shows'), place: q.get('place') });
+      const out = { id: [], taken: [], ratio: [], video: [], duration: [], thumbed: [], shot: [], bytes: 0, ...(dupes && { extra: [], folder: [] }), ...(withCopies && { copyIn: [] }) };
       // Among duplicates, the files of one photo stand together, at the date of the one that is shown. extra: 1 for a file that can go. folder: where the file is.
       const sql = dupes ? `SELECT id, (SELECT taken FROM media s WHERE s.id=coalesce(media.copy_of, media.id)) AS taken, width, height, kind, duration, thumbed, size, shot, ${exact('media')} AS extra, path FROM media
           WHERE ${where} ORDER BY taken DESC, coalesce(copy_of, id) DESC, copy_of IS NOT NULL, id` : `SELECT id, taken, width, height, kind, duration, thumbed, size, shot FROM media
           WHERE ${where} ORDER BY taken DESC, id DESC`;
-      for (const r of db.prepare(sql).iterate(...values)) {
+      // A copy stands right after the photo it copies, at its date. copyIn: the folder of a copy, '' for the rest. Read apart, so the timeline keeps its index.
+      const copiesOf = new Map();
+      if (withCopies) for (const c of db.prepare(`SELECT id, copy_of, width, height, kind, duration, thumbed, size, shot, path FROM media WHERE ${organize.copiesWhere()} ORDER BY id`).iterate()) {
+        copiesOf.get(c.copy_of)?.push(c) ?? copiesOf.set(c.copy_of, [c]);
+      }
+      const push = (r, copyIn) => {
         if (dupes) { out.extra.push(r.extra); out.folder.push(r.path.split('/').at(-2) ?? ''); }
+        if (withCopies) out.copyIn.push(copyIn);
         out.id.push(r.id);
         out.taken.push(r.taken);
         out.ratio.push(r.width && r.height ? Math.round(r.width / r.height * 1000) / 1000 : 1);
@@ -178,6 +184,10 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
         out.thumbed.push(r.thumbed);
         out.shot.push(r.shot);
         out.bytes += r.size;
+      };
+      for (const r of db.prepare(sql).iterate(...values)) {
+        push(r, '');
+        for (const c of copiesOf.get(r.id) ?? []) push({ ...c, taken: r.taken }, c.path.split('/').at(-2) ?? '/');
       }
       send(res, 200, out);
     },
@@ -235,11 +245,11 @@ export async function startServer({ dataDir, port = 0, onQuit = () => {} }) {
 
     // dry: says what would go, so the page can ask first.
     'POST /api/delete': async (req, res) => {
-      const { ids, dry } = await readIds(req);
-      if (typeof dry !== 'boolean') throw new HttpError(400, 'Expected dry to be true or false');
+      const { ids, dry, only = false } = await readIds(req);
+      if (typeof dry !== 'boolean' || typeof only !== 'boolean') throw new HttpError(400, 'Expected dry and only to be true or false');
       idle();
       deleting = !dry;
-      try { send(res, 200, await removeFiles(db, ids, id => mountOf(id, true), { dry })); } finally { if (!dry) { deleting = false; copies = null; left.at = 0; } }
+      try { send(res, 200, await removeFiles(db, ids, id => mountOf(id, true), { dry, only })); } finally { if (!dry) { deleting = false; copies = null; left.at = 0; } }
     },
     // Only exact copies, and only after comparing each with the file that stays. all: true means every copy, else ids.
     'POST /api/copies/delete': async (req, res) => {

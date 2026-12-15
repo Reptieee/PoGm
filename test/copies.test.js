@@ -8,7 +8,7 @@ import { duplicates, exact, GROUPS, keepCopies } from '../app/server/copies.js';
 import { openDb } from '../app/server/db.js';
 import { movedHere, moveHere } from '../app/server/move.js';
 import { organizer } from '../app/server/organize.js';
-import { removeCopies } from '../app/server/remove.js';
+import { removeCopies, removeFiles } from '../app/server/remove.js';
 import { scan } from '../app/server/scan.js';
 import { volumeOf } from '../app/server/volume.js';
 import { words } from '../app/server/words.js';
@@ -89,6 +89,26 @@ test('the user picks which file stays', async () => {
   assert.deepEqual(shown(), ['Google/b.jpg', 'Phone/a.jpg', 'Phone/b.jpg'], 'a scan respects the choice');
   assert.equal((await removeCopies(db, null, on)).files, 2);
   assert.deepEqual(files(), ['Google/b.jpg', 'Phone/a.jpg', 'Phone/b.jpg']);
+});
+
+test('where the copies are on screen, Delete takes exactly the chosen files', async () => {
+  const { pics, db, o, shown, id, files, on } = library(), a = await picture(1600, 1200), b = await picture();
+  put(join(pics, 'Google/a.jpg'), a); await scan(db, pics);
+  for (const f of ['Album/a.jpg', 'Trip/a.jpg']) { put(join(pics, f), a); await scan(db, pics); }
+  put(join(pics, 'Small/a.jpg'), await sharp(a).resize(1000).jpeg({ quality: 70 }).toBuffer()); // a hidden smaller version
+  put(join(pics, 'Google/b.jpg'), b); put(join(pics, 'Album/b.jpg'), b); await scan(db, pics);
+  o.tag([id('Google/a.jpg')], ['mine']);
+  const mount = () => on(), b1 = id('Album/b.jpg') ?? id('Google/b.jpg');
+  assert.deepEqual(await removeFiles(db, [id('Trip/a.jpg')], mount, { dry: true, only: true }).then(r => [r.files, r.copies]), [1, 0], 'one copy, nothing else');
+  await removeFiles(db, [id('Trip/a.jpg')], mount, { only: true });
+  assert.deepEqual(files().filter(f => f.endsWith('a.jpg')), ['Album/a.jpg', 'Google/a.jpg', 'Small/a.jpg']);
+  assert.equal((await removeFiles(db, [id('Google/a.jpg')], mount, { dry: true, only: true })).copies, 1, 'the smaller version goes along');
+  await removeFiles(db, [id('Google/a.jpg')], mount, { only: true });
+  assert.deepEqual(files().filter(f => f.endsWith('a.jpg')), ['Album/a.jpg'], 'the copy stays');
+  assert.deepEqual(shown({ tags: ['mine'] }), ['Album/a.jpg'], 'and takes the place of the photo, tag and all');
+  await removeFiles(db, [b1], mount); // elsewhere, a photo goes with all its files
+  assert.deepEqual(files().filter(f => f.endsWith('b.jpg')), []);
+  assert.equal(db.prepare('SELECT count(*) n FROM media WHERE copy_of IS NOT NULL').get().n, 0);
 });
 
 test('one file under two names is not a copy', async () => {

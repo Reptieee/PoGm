@@ -162,6 +162,7 @@ export class Grid {
     if (lib.thumbed[v]) button.append(el('img', { src: `/thumb?id=${lib.id[v]}`, alt: '', decoding: 'async', draggable: false }));
     else button.append(el('span.blank', { textContent: 'No preview' }));
     if (video) button.append(el('span.length', { textContent: clock(lib.duration[v]) }));
+    if (lib.copyIn?.[v]) button.append(el('span.copy', { title: `A copy in ${lib.copyIn[v]}. See Duplicates to delete it` }, el('strong', { textContent: 'Copy' }), el('span', { textContent: lib.copyIn[v] })));
     if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { title: `${lib.extra[v] ? 'Copy' : 'Stays'} in ${lib.folder[v]}` }, el('strong', { textContent: lib.extra[v] ? 'Copy' : 'Stays' }), el('span', { textContent: lib.folder[v] })));
     button.append(el('span.check', {}, icon('check')));
     this.#mark(button, i);

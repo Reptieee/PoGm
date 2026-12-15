@@ -2,21 +2,27 @@
 import { realpathSync } from 'node:fs';
 import { lstat, open, unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { EXACT } from './copies.js';
+import { EXACT, giver } from './copies.js';
 import { transaction } from './db.js';
 import { sameTime } from './scan.js';
 
 /**
  * Deletes photos and the hidden copies of them, which a later scan would otherwise show again.
+ * only: the user sees the exact copies, as in "All". So each file goes on its own, and a copy that stays takes the photo's place.
+ * Hidden smaller versions still go with the photo.
  * mountOf(volumeId): where that drive is now, or undefined. dry: only count, to ask the user first.
- * Returns { files, copies, bytes, name, away, changed, failed }. The last three were left alone.
+ * Returns { files, copies, bytes, name, away, changed, failed }. copies: hidden files that go along. The last three were left alone.
  */
-export async function removeFiles(db, ids, mountOf, { dry = false } = {}) {
-  const rows = new Map(), mounts = new Map(), gone = [];
+export async function removeFiles(db, ids, mountOf, { dry = false, only = false } = {}) {
+  const rows = new Map(), mounts = new Map(), gone = [], chosen = new Set(ids);
   const one = db.prepare('SELECT id, copy_of FROM media WHERE id=?'), family = db.prepare('SELECT id, volume_id, path, size, mtime, copy_of FROM media WHERE id=:id OR copy_of=:id');
+  const seen = db.prepare(`SELECT 1 FROM media WHERE id=? AND ${EXACT}`);
   for (const id of ids) {
     const r = one.get(id);
-    if (r) for (const m of family.all({ id: r.copy_of ?? r.id })) rows.set(m.id, m);
+    if (!r) continue;
+    for (const m of family.all({ id: only ? id : r.copy_of ?? r.id })) {
+      if (!only || m.id === id || (r.copy_of == null && !seen.get(m.id))) rows.set(m.id, m);
+    }
   }
   const result = { files: 0, copies: 0, bytes: 0, name: null, away: 0, changed: 0, failed: 0 };
   for (const r of rows.values()) {
@@ -38,19 +44,24 @@ export async function removeFiles(db, ids, mountOf, { dry = false } = {}) {
     result.files++;
     result.bytes += r.size;
     result.name ??= basename(r.path);
-    if (r.copy_of != null) result.copies++;
+    if (r.copy_of != null && !chosen.has(r.id)) result.copies++;
   }
   if (!dry) forget(db, gone);
   return result;
 }
 
-/** Removes files that are gone from the library. */
+/** Removes files that are gone from the library. A copy that stays takes the place of its photo, with its tags and collections. */
 function forget(db, gone) {
-  const all = ['DELETE FROM media WHERE id=?', 'DELETE FROM thumbs.thumb WHERE media_id=?', 'DELETE FROM seen_text WHERE rowid=?',
-    'UPDATE media SET copy_of=NULL WHERE copy_of=?'].map(sql => db.prepare(sql)); // the last one: a copy that could not be deleted must not stay hidden
+  const all = ['DELETE FROM media WHERE id=?', 'DELETE FROM thumbs.thumb WHERE media_id=?', 'DELETE FROM seen_text WHERE rowid=?'].map(sql => db.prepare(sql));
   for (const f of all) f.setReadBigInts(true); // see words.js
+  const give = giver(db), left = new Set(gone), heir = db.prepare('SELECT id FROM media WHERE copy_of=? ORDER BY size DESC, id');
+  const move = db.prepare('UPDATE media SET copy_of=CASE WHEN id=:to THEN NULL ELSE :to END, copy_size=(SELECT size FROM media WHERE id=:to) WHERE copy_of=:from');
   transaction(db, () => {
-    for (const id of gone) for (const f of all) f.run(id);
+    for (const id of gone) {
+      const to = heir.all(id).find(h => !left.has(h.id))?.id;
+      if (to != null) { give({ from: id, to }); move.run({ from: id, to }); }
+      for (const f of all) f.run(id);
+    }
     db.exec('DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM media_tag)');
   });
 }

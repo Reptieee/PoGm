@@ -88,7 +88,7 @@ PoGm does not use Google's descriptions, faces and favorites. Photos in the Arch
 
 ## Duplicates
 
-PoGm shows a photo once, also if a drive holds it several times, for example from your phone and from Google. After a scan it tells you about exact copies.
+After a scan PoGm tells you about exact copies, for example of a photo from your phone and from Google. Until you delete them, "All" shows them right after the photo, marked "Copy" with their folder. Tags, collections and searches show each photo once.
 
 - "Delete" removes the extra files and keeps one of each. "Later" leaves a button next to "Ask Qwen".
 - "Show" lists each day in its own row, with all files of each photo and the folder each one is in. The one marked "Stays" is kept, the ones marked "Copy" can go. Select the copies you want to remove and click Delete.

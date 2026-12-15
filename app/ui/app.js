@@ -241,7 +241,7 @@ function drawStatus() {
   else if (s?.error) text = s.error;
   else if (s?.stopped) text = 'Scan stopped. Scan the folder again to continue.';
   else if (c) text = [`Scan finished: ${n(c.indexed)} added, ${n(c.unchanged)} unchanged`, c.moved && `${n(c.moved)} moved`, c.missing && `${n(c.missing)} missing`, c.failed && `${n(c.failed)} unreadable`,
-    c.albums && `${n(c.albums)} Google ${c.albums === 1 ? 'album' : 'albums'} added`, c.copies && `${n(c.copies)} ${c.copies === 1 ? 'copy' : 'copies'} hidden`,
+    c.albums && `${n(c.albums)} Google ${c.albums === 1 ? 'album' : 'albums'} added`, c.copies && `${n(c.copies)} ${c.copies === 1 ? 'copy' : 'copies'} found`,
     c.retryLater && `${n(c.retryLater)} skipped for now`, c.unreadable.length && `${n(c.unreadable.length)} folders could not be opened`].filter(Boolean).join(', ');
   const r = status.reader, read = $('#read');
   $('#ask').hidden = !r;
@@ -330,7 +330,8 @@ Your photo and video files are not deleted.`,
 /** Deletes files from the drive, after asking. note: comes first in the question. look: shows the photos instead. */
 async function remove(ids, note = '', look) {
   if (!ids.length) return;
-  const plan = await api('delete', { ids, dry: true }), many = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+  const only = !!lib?.copyIn; // copies are on screen, so each file goes on its own
+  const plan = await api('delete', { ids, dry: true, only }), many = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
   const skipped = [plan.away && `${many(plan.away, 'file is', 'files are')} on a drive that is not connected`, plan.changed && `${many(plan.changed, 'file has', 'files have')} changed since the last scan`,
     plan.failed && `${many(plan.failed, 'file', 'files')} cannot be opened`].filter(Boolean).join(', and ');
   const left = skipped && `\n\nNot deleted: ${skipped}.`;
@@ -339,13 +340,13 @@ async function remove(ids, note = '', look) {
   const what = plan.files === 1 ? `"${plan.name}" (${bytes(plan.bytes)})` : `${many(plan.files, 'file', 'files')} (${bytes(plan.bytes)})`;
   ask(ids.length === 1 ? 'Delete this file for good?' : `Delete ${ids.length.toLocaleString()} photos and videos for good?`,
     (note && note + '\n\n') + (plan.files ? `${what} will be deleted from your drive, not moved to the Recycle Bin. You cannot undo this.` : 'This is already gone from the drive. PoGm will forget it.')
-      + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')} in other folders.` : '') + left,
+      + (plan.copies ? `\n\nThis includes ${many(plan.copies, 'hidden copy', 'hidden copies')}${only ? ', smaller versions of the same photo' : ' in other folders'}.` : '') + left,
     ['Cancel', () => askBox.close()],
     ...(look ? [['Show them first', async () => { await look(); askBox.close(); helper.dialog.close(); }]] : []),
     ['Delete for good', async () => {
       if (viewing) viewer.stage.replaceChildren(); // a playing video would keep its file open
       for (const b of askBox.querySelectorAll('button')) b.disabled = true;
-      const done = await api('delete', { ids, dry: false }).finally(() => { for (const b of askBox.querySelectorAll('button')) b.disabled = false; });
+      const done = await api('delete', { ids, dry: false, only }).finally(() => { for (const b of askBox.querySelectorAll('button')) b.disabled = false; });
       askBox.close();
       helper.dialog.close();
       for (const id of ids) picked.delete(id);
@@ -373,7 +374,7 @@ function askCopies() {
   change({ copiesSeen: n });
   ask('Duplicate images found', `${n === 1 ? 'One file on your drive is an exact copy' : `${n.toLocaleString()} files on your drive are exact copies`} of other photos or videos. That takes up ${bytes(size)}.
 
-PoGm already shows each photo only once. "Delete" removes the extra files from the drive, and keeps one of each. "Show" lets you choose which one stays.`,
+In "All" they are marked "Copy". "Delete" removes the extra files from the drive, and keeps one of each. "Show" lets you choose which one stays.`,
     ['Later', () => askBox.close()],
     ['Show', () => { askBox.close(); organizer.apply({ ...NONE, copies: true }); }],
     ['Delete', () => removeCopies(), true]);
