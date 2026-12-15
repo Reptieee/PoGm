@@ -1,6 +1,16 @@
 import { clock, dayName, el, icon, monthName } from './api.js';
 
 const HEADER = 56;
+
+/**
+ * How far below the top of the screen to look, when the top is scrolled by top of at most max, on a screen h high.
+ * The middle, but at the very top it is the top edge and at the very end the bottom edge. Rows there never reach the middle.
+ */
+export function probe(top, max, h) {
+  if (max <= h) return max > 0 ? h * top / max : 0;
+  const left = max - top;
+  return top < h / 2 ? top : left < h / 2 ? h - left : h / 2;
+}
 const MAX_HEIGHT = 15e6; // Firefox stops laying out elements near 17.8 million px
 
 /**
@@ -77,6 +87,7 @@ export class Grid {
           y += h + gap; first = i; sum = 0;
         };
         while (i < view.length && lib.taken[view[i]] >= start) {
+          if (lib.group && i > first && lib.group[view[i]] !== lib.group[view[i - 1]]) close(false); // among duplicates, each photo gets its own row
           sum += this.#ratio(i++);
           if (sum * target + gap * (i - first - 1) >= width) close(true);
         }
@@ -160,7 +171,7 @@ export class Grid {
     if (lib.thumbed[v]) button.append(el('img', { src: `/thumb?id=${lib.id[v]}`, alt: '', decoding: 'async', draggable: false }));
     else button.append(el('span.blank', { textContent: 'No preview' }));
     if (video) button.append(el('span.length', { textContent: clock(lib.duration[v]) }));
-    if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { textContent: lib.extra[v] ? 'Copy' : 'Stays' }));
+    if (lib.extra) button.append(el('span.copy' + (lib.extra[v] ? '' : '.stays'), { title: lib.folder[v] }, el('strong', { textContent: lib.extra[v] ? 'Copy' : 'Stays' }), ' in ' + lib.folder[v]));
     button.append(el('span.check', {}, icon('check')));
     this.#mark(button, i);
     return button;
@@ -227,6 +238,11 @@ export class Grid {
   goTo({ from, to }) { const row = this.months().find(r => r.start >= from && r.start < to); if (row) this.scrollToRow(row); }
   scrollToRow(row) { this.scroller.scrollTop = row.y + this.grid.offsetTop; this.setFocus(row.first, { scroll: false }); }
   topDate() { return this.rows.length ? this.lib.taken[this.view[this.#rowAt(this.scroller.scrollTop + 1).first]] : null; }
+  /** The date of the row in the middle of the screen. So that every row can get there, see probe(). */
+  middleDate() {
+    const s = this.scroller, y = s.scrollTop + probe(s.scrollTop, s.scrollHeight - s.clientHeight, s.clientHeight);
+    return this.rows.length ? this.lib.taken[this.view[this.#rowAt(Math.max(y, this.grid.offsetTop + 1)).first]] : null;
+  }
 
   // --- date scrubber ---
 

@@ -4,6 +4,7 @@ import { isScreenshot } from '../app/server/media.js';
 import { onlyWritten } from '../app/server/qwen.js';
 import { matching, period } from '../app/ui/helper.js';
 import { findPlaces, placeName } from '../app/ui/places.js';
+import { probe } from '../app/ui/grid.js';
 
 const order = (month, year, kind = 'all') => ({ action: 'select', kind, month, year, place: '', showing: '', name: '' });
 
@@ -61,4 +62,12 @@ test('screenshots are told from photos by their name', () => {
   for (const path of ['a/Screenshot_20220301-101010_Chrome.jpg', 'a/Screen Shot 2019-01-01.png', 'Zrzut ekranu 1.png', 'x/Screenshots/abc.jpg', 'b/IMG_0123.PNG', 'b/IMG_0123(1).PNG']) assert.ok(isScreenshot(path, null), path);
   for (const path of ['a/IMG_0123.JPG', 'a/holiday.png', 'Screenshots of my game/cover.jpg', 'a/screenshot.mp4', 'PXL_2022.jpg']) assert.ok(!isScreenshot(path, null), path);
   assert.ok(!isScreenshot('a/IMG_1.PNG', '{"Make":"Canon"}'), 'a camera made it');
+});
+
+test('among duplicates, every row can reach the spot whose day is selected', () => {
+  const h = 800, spot = (top, max) => top + probe(top, max, h);
+  assert.deepEqual([spot(0, 5000), spot(100, 5000), spot(400, 5000), spot(2000, 5000), spot(4700, 5000), spot(5000, 5000)], [0, 200, 800, 2400, 5200, 5800]);
+  assert.deepEqual([spot(0, 300), spot(150, 300), spot(300, 300)], [0, 550, 1100], 'a short list');
+  assert.equal(probe(0, 0, h), 0, 'nothing to scroll');
+  for (let top = 1; top <= 5000; top++) assert.ok(spot(top, 5000) >= spot(top - 1, 5000), 'never goes back up');
 });

@@ -260,10 +260,10 @@ function drawStatus() {
 }
 
 const DAY = 864e5;
-/** Among duplicates, the copies of the day at the top are selected, and only those. So Delete is one key away. */
+/** Among duplicates, the copies of the day in the middle of the screen are selected, and only those. So Delete is one key away. */
 function pickDay() {
   if (!filter.copies || !lib?.extra) return (pickDay.day = null);
-  const day = Math.floor(grid.topDate() / DAY);
+  const day = Math.floor(grid.middleDate() / DAY);
   if (day === pickDay.day) return;
   pickDay.day = day;
   picked.clear();
@@ -273,7 +273,7 @@ function pickDay() {
 
 function drawPosition() {
   pickDay();
-  const at = grid.topDate();
+  const at = filter.copies ? grid.middleDate() : grid.topDate(); // among duplicates, the day whose copies are selected
   $('#s-date').textContent = at == null ? '' : dayName(at);
   $('#s-pos').textContent = grid.view.length ? `${(grid.focus + 1).toLocaleString()} / ${grid.view.length.toLocaleString()}` : '';
 }
