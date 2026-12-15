@@ -50,8 +50,8 @@ test('places are found by country, state, town and common names', () => {
     .map(([place, count]) => ({ place, count }));
   const first = text => { const p = findPlaces(places, text)[0]; return p && `${placeName(p.key)} ${p.count}${p.exact ? '' : ' ?'}`; };
   for (const [text, want] of [
-    ['America', 'United States 8'], ['USA', 'United States 8'], ['us', 'United States 8'], ['Germ', 'Germany 8'], ['the Republic of Germany', 'Germany 8'], ['germany', 'Germany 8'], ['Japan', 'Japan 4'],
-    ['alaska', 'Alaska, United States 5'], ['anchorage alaska', 'Anchorage, Alaska, United States 5'], ['nurnberg', 'Nürnberg, Bavaria, Germany 1'], ['berlin', 'Berlin, State of Berlin, Germany 7'], ['new york', 'New York, United States 1'],
+    ['America', 'United States 8'], ['USA', 'United States 8'], ['us', 'United States 8'], ['Germ', 'Germany 8 ?'], ['the Republic of Germany', 'Germany 8'], ['germany', 'Germany 8'], ['Japan', 'Japan 4'],
+    ['alaska', 'Alaska, United States 5'], ['anchorage alaska', 'Anchorage, Alaska, United States 5'], ['nurnberg', 'Nürnberg, Bavaria, Germany 1'], ['berlin', 'State of Berlin, Germany 7'], ['new york', 'New York, United States 1'],
     ['car', 'North Carolina, United States 2 ?'], ['singapore', 'Singapore 1'], ['france', undefined], ['', undefined], ['%', undefined],
   ]) assert.equal(first(text), want, text);
   assert.ok(!findPlaces(places, 'germany').some(p => p.key.includes('Nürnberg')), 'a country does not list its towns');

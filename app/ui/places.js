@@ -13,7 +13,7 @@ const country = code => words([...COUNTRY.map(c => c.of(code)), ALSO[code] ?? ''
 
 /** places: [{ place, count }] as the server lists them. Returns [{ key, count, exact }], best first. exact: whole words were typed. */
 export function findPlaces(places, text) {
-  const asked = words(text).filter(w => !['the', 'in', 'of', 'from'].includes(w)), total = new Map();
+  const asked = words(text).filter(w => !['the', 'in', 'of', 'from', 'republic'].includes(w)), total = new Map();
   if (!asked.length) return [];
   for (const { place, count } of places) {
     const parts = place.split('|');

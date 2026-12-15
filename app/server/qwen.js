@@ -58,7 +58,7 @@ const EXAMPLES = [
   ['what is the weather', order('unknown', 'all', 0, 0)],
 ].flatMap(([ask, answer]) => [{ role: 'user', content: ask }, { role: 'assistant', content: answer }]);
 
-const MONTHS = Array.from({ length: 12 }, (_, m) => ['en', 'cs', 'he', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru', 'uk'].flatMap(language => [{ month: 'long' }, { month: 'long', day: 'numeric' }, { month: 'short' }].map(form => // some languages spell a month differently in a date
+const MONTHS = Array.from({ length: 12 }, (_, m) => ['en', 'ar', 'bg', 'cs', 'da', 'de', 'el', 'es', 'et', 'fi', 'fr', 'he', 'hr', 'hu', 'id', 'it', 'lt', 'lv', 'nb', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sr', 'sv', 'tr', 'uk', 'vi'].flatMap(language => [{ month: 'long' }, { month: 'long', day: 'numeric' }, { month: 'short' }].map(form => // some languages spell a month differently in a date
   new Intl.DateTimeFormat(language, { ...form, timeZone: 'UTC' }).formatToParts(Date.UTC(2020, m)).find(p => p.type === 'month').value.toLowerCase().replace('.', ''))).filter(n => n.length > 2));
 const PLAIN = new Set(`a an the and or of in on at to into from for with as by about like it its them they their there that this these those which who where when what is are was were be been has have had do does
   i me my mine we our you your please can could would should will want need let lets just only also now all any every each everything everyone anything some specific certain following whole entire other

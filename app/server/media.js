@@ -22,7 +22,7 @@ export function kindOf(name) {
   return IMAGE.has(ext) ? 'image' : VIDEO.has(ext) ? 'video' : null;
 }
 
-const SCREENSHOT = /screen[ _-]?(shot|cap)|bildschirmfoto|schermafbeelding|captura de |capture d.[eé]cran|zrzut ekranu|sn[ií]mek obrazovky|снимок экрана|צילום מסך|スクリーンショット/i;
+const SCREENSHOT = /screen[ _-]?(shot|cap)|bildschirmfoto|schermafbeelding|captura de |capture d.[eé]cran|zrzut ekranu|sn[ií]mek obrazovky|skärmbild|skærmbillede|skjermbilde|näyttökuva|képernyőkép|ekran görüntüsü|снимок экрана|צילום מסך|スクリーンショット/i;
 /** Goes by the name, or the folder it is in. iPhones call photos and screenshots the same, but only screenshots are PNG. */
 // shortcut: renamed screenshots are missed, let Qwen decide if that happens a lot.
 export function isScreenshot(path, exif) {
